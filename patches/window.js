@@ -186,6 +186,9 @@ export class WindowManager extends GObject.Object {
     const shellWm = global.window_manager;
 
     this._displaySignals = [
+      display.connect("monitors-changed", () => {
+        this.reloadTree("monitors-changed");
+      }),
       display.connect("notify::focus-window", () => this.updateWindowOpacity()),
       display.connect("window-created", this.trackWindow.bind(this)),
       display.connect("grab-op-begin", this._handleGrabOpBegin.bind(this)),
@@ -1536,8 +1539,9 @@ export class WindowManager extends GObject.Object {
       if (!existNodeWindow) {
         let attachTarget;
 
-        const activeMonitor = global.display.get_current_monitor();
-        const activeWorkspace = global.display.get_workspace_manager().get_active_workspace_index();
+        const activeMonitor = metaWindow.get_monitor();
+        const ws = metaWindow.get_workspace();
+        const activeWorkspace = ws ? ws.index() : global.display.get_workspace_manager().get_active_workspace_index();
         let metaMonWs = `mo${activeMonitor}ws${activeWorkspace}`;
 
         // Check if the active monitor / workspace has windows
@@ -1826,9 +1830,10 @@ export class WindowManager extends GObject.Object {
    */
   updateMetaWorkspaceMonitor(from, _monitor, metaWindow) {
     if (this._validWindow(metaWindow)) {
-      if (metaWindow.get_workspace() === null) return;
+      let ws = metaWindow.get_workspace();
+      let wsIndex = ws ? ws.index() : global.display.get_workspace_manager().get_active_workspace_index();
       let existNodeWindow = this.tree.findNode(metaWindow);
-      let metaMonWs = `mo${metaWindow.get_monitor()}ws${metaWindow.get_workspace().index()}`;
+      let metaMonWs = `mo${metaWindow.get_monitor()}ws${wsIndex}`;
       let metaMonWsNode = this.tree.findNode(metaMonWs);
       if (existNodeWindow) {
         if (existNodeWindow.parentNode && metaMonWsNode) {

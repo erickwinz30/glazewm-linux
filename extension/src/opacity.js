@@ -34,11 +34,12 @@ export function applyWindowOpacity(metaWindow, opacity) {
 
   actor.opacity = opacity;
 
+  // Keep child surface actors at 255 so Clutter scene graph does not compound/square opacity
   if (typeof actor.get_children === "function") {
     const children = actor.get_children();
     for (const child of children) {
       if (child && typeof child.opacity !== "undefined") {
-        child.opacity = opacity;
+        child.opacity = 255;
       }
     }
   }

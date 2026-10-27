@@ -28,8 +28,8 @@ test("applyWindowOpacity applies opacity to actor and all child surface actors",
   applyWindowOpacity(metaWindow, 204);
 
   assert.strictEqual(actor.opacity, 204);
-  assert.strictEqual(child1.opacity, 204);
-  assert.strictEqual(child2.opacity, 204);
+  assert.strictEqual(child1.opacity, 255);
+  assert.strictEqual(child2.opacity, 255);
 });
 
 test("resetWindowOpacity restores actor and child surfaces to 255", () => {

@@ -1,0 +1,155 @@
+import test from "node:test";
+import assert from "node:assert";
+import { Tree, Node, NODE_TYPES, LAYOUT_TYPES, resizeTilingNode, findContainerToResize } from "../extension/src/tree.js";
+
+test("Node creation and tree hierarchy", () => {
+  const tree = new Tree();
+  const root = tree.createNode(null, NODE_TYPES.ROOT, "root");
+  assert.strictEqual(root.type, NODE_TYPES.ROOT);
+  assert.strictEqual(root.children.length, 0);
+
+  const ws = tree.createNode(root, NODE_TYPES.WORKSPACE, "ws-1");
+  assert.strictEqual(ws.parent, root);
+  assert.strictEqual(root.children.length, 1);
+  assert.strictEqual(root.children[0], ws);
+
+  const win = tree.createNode(ws, NODE_TYPES.WINDOW, "win-1");
+  assert.strictEqual(win.parent, ws);
+  assert.strictEqual(ws.children.length, 1);
+  assert.strictEqual(tree.findNodeByWindowId("win-1"), win);
+});
+
+test("Tree insert and remove window", () => {
+  const tree = new Tree();
+  const ws = tree.createNode(null, NODE_TYPES.WORKSPACE, "ws-1", LAYOUT_TYPES.HSPLIT);
+  const winA = tree.insertWindow(ws, "winA");
+  assert.strictEqual(ws.children.length, 1);
+  assert.strictEqual(winA.percent, 1.0);
+
+  const winB = tree.insertWindow(ws, "winB");
+  assert.strictEqual(ws.children.length, 2);
+  assert.strictEqual(Math.round((winA.percent + winB.percent) * 100) / 100, 1.0);
+
+  tree.removeNode(winA);
+  assert.strictEqual(ws.children.length, 1);
+  assert.strictEqual(ws.children[0].id, "winB");
+  assert.strictEqual(ws.children[0].percent, 1.0);
+  assert.strictEqual(tree.findNodeByWindowId("winA"), null);
+});
+
+test("findContainerToResize finds ancestor with matching layout and siblings", () => {
+  const tree = new Tree();
+  const ws = tree.createNode(null, NODE_TYPES.WORKSPACE, "ws-1");
+  const hCon = tree.createNode(ws, NODE_TYPES.CON, "hCon", LAYOUT_TYPES.HSPLIT);
+  const vCon = tree.createNode(hCon, NODE_TYPES.CON, "vCon", LAYOUT_TYPES.VSPLIT);
+  const win1 = tree.createNode(vCon, NODE_TYPES.WINDOW, "win1");
+  const win2 = tree.createNode(vCon, NODE_TYPES.WINDOW, "win2");
+  const win3 = tree.createNode(hCon, NODE_TYPES.WINDOW, "win3");
+
+  // Win1 in vCon: for height resize (isWidthResize = false), vCon has HSPLIT? No, VSPLIT. Win1 has sibling win2 in vCon.
+  // So for height resize, vCon is matching orientation and win1 has siblings.
+  const heightTarget = findContainerToResize(win1, false);
+  assert.strictEqual(heightTarget, win1);
+
+  // For width resize (isWidthResize = true), vCon is VSPLIT, so climb to vCon's parent (hCon).
+  // In hCon (HSPLIT), vCon has sibling win3.
+  const widthTarget = findContainerToResize(win1, true);
+  assert.strictEqual(widthTarget, vCon);
+});
+
+test("resizeTilingNode resizes right sibling into left sibling proportionally", () => {
+  const tree = new Tree();
+  const parent = tree.createNode(null, NODE_TYPES.CON, "parent", LAYOUT_TYPES.HSPLIT);
+  const left = tree.createNode(parent, NODE_TYPES.WINDOW, "winA");
+  const right = tree.createNode(parent, NODE_TYPES.WINDOW, "winB");
+
+  left.percent = 0.5;
+  right.percent = 0.5;
+
+  resizeTilingNode(right, 0.04, 0.05);
+
+  assert.strictEqual(Math.round(right.percent * 100) / 100, 0.54);
+  assert.strictEqual(Math.round(left.percent * 100) / 100, 0.46);
+  assert.strictEqual(Math.round((left.percent + right.percent) * 100) / 100, 1.0);
+});
+
+test("resizeTilingNode clamps to minSize and does not exceed max target size", () => {
+  const tree = new Tree();
+  const parent = tree.createNode(null, NODE_TYPES.CON, "parent", LAYOUT_TYPES.HSPLIT);
+  const left = tree.createNode(parent, NODE_TYPES.WINDOW, "winA");
+  const right = tree.createNode(parent, NODE_TYPES.WINDOW, "winB");
+
+  left.percent = 0.5;
+  right.percent = 0.5;
+
+  // Attempt to shrink right node past minSize (0.05)
+  resizeTilingNode(right, -0.6, 0.05);
+  assert.strictEqual(Math.round(right.percent * 100) / 100, 0.05);
+  assert.strictEqual(Math.round(left.percent * 100) / 100, 0.95);
+  assert.strictEqual(Math.round((left.percent + right.percent) * 100) / 100, 1.0);
+
+  // Attempt to grow right node past max size (1.0 - 0.05 = 0.95)
+  resizeTilingNode(right, 1.5, 0.05);
+  assert.strictEqual(Math.round(right.percent * 100) / 100, 0.95);
+  assert.strictEqual(Math.round(left.percent * 100) / 100, 0.05);
+  assert.strictEqual(Math.round((left.percent + right.percent) * 100) / 100, 1.0);
+});
+
+test("resizeTilingNode distributes delta across multiple siblings proportionally", () => {
+  const tree = new Tree();
+  const parent = tree.createNode(null, NODE_TYPES.CON, "parent", LAYOUT_TYPES.HSPLIT);
+  const win1 = tree.createNode(parent, NODE_TYPES.WINDOW, "win1");
+  const win2 = tree.createNode(parent, NODE_TYPES.WINDOW, "win2");
+  const win3 = tree.createNode(parent, NODE_TYPES.WINDOW, "win3");
+
+  win1.percent = 0.2;
+  win2.percent = 0.4;
+  win3.percent = 0.4;
+
+  // win1 grows by 0.1 -> delta taken from win2 and win3 proportionally
+  resizeTilingNode(win1, 0.1, 0.05);
+
+  assert.strictEqual(Math.round(win1.percent * 100) / 100, 0.3);
+  const sum = win1.percent + win2.percent + win3.percent;
+  assert.strictEqual(Math.round(sum * 100) / 100, 1.0);
+  assert.ok(win2.percent < 0.4);
+  assert.ok(win3.percent < 0.4);
+});
+
+test("swapNodes swaps positions of two nodes in tree", () => {
+  const tree = new Tree();
+  const parent = tree.createNode(null, NODE_TYPES.CON, "parent", LAYOUT_TYPES.HSPLIT);
+  const win1 = tree.createNode(parent, NODE_TYPES.WINDOW, "win1");
+  const win2 = tree.createNode(parent, NODE_TYPES.WINDOW, "win2");
+
+  assert.strictEqual(parent.children[0], win1);
+  assert.strictEqual(parent.children[1], win2);
+
+  tree.swapNodes(win1, win2);
+
+  assert.strictEqual(parent.children[0], win2);
+  assert.strictEqual(parent.children[1], win1);
+});
+
+test("Multi-monitor tree allocation and window re-parenting", () => {
+  const tree = new Tree();
+  const ws = tree.createNode(tree.root, NODE_TYPES.WORKSPACE, "ws-0");
+  const mon0 = tree.createNode(ws, NODE_TYPES.MONITOR, "mon-0", LAYOUT_TYPES.HSPLIT);
+  const mon1 = tree.createNode(ws, NODE_TYPES.MONITOR, "mon-1", LAYOUT_TYPES.HSPLIT);
+
+  const winA = tree.insertWindow(mon0, "winA");
+  const winB = tree.insertWindow(mon1, "winB");
+
+  assert.strictEqual(mon0.children.length, 1);
+  assert.strictEqual(mon1.children.length, 1);
+  assert.strictEqual(winA.parent, mon0);
+  assert.strictEqual(winB.parent, mon1);
+
+  // Simulate moving winB from monitor 1 to monitor 0
+  tree.removeNode(winB);
+  assert.strictEqual(mon1.children.length, 0);
+  const winBNew = tree.insertWindow(mon0, "winB");
+  assert.strictEqual(mon0.children.length, 2);
+  assert.strictEqual(winBNew.parent, mon0);
+  assert.strictEqual(Math.round((winA.percent + winBNew.percent) * 100) / 100, 1.0);
+});

@@ -1,0 +1,87 @@
+/**
+ * Window Opacity Controller for GlazeWM GNOME Extension.
+ * Handles unfocused window opacity (80% / 204) and Wayland surface translucency.
+ */
+
+/**
+ * Resolves target opacity (0-255) for a window based on its current state.
+ */
+export function resolveWindowOpacity(state = {}, inactiveOpacity = 204) {
+  const {
+    isFocused = false,
+    isFloat = false,
+    isFullscreen = false,
+    isOverviewActive = false,
+  } = state;
+
+  if (isFocused || isFloat || isFullscreen || isOverviewActive) {
+    return 255;
+  }
+  return inactiveOpacity;
+}
+
+/**
+ * Applies opacity to a MetaWindow's compositor actor and all child surface actors.
+ * Setting child surface opacity guarantees Wayland client buffer transparency.
+ */
+export function applyWindowOpacity(metaWindow, opacity) {
+  if (!metaWindow || typeof metaWindow.get_compositor_private !== "function") {
+    return;
+  }
+
+  const actor = metaWindow.get_compositor_private();
+  if (!actor) return;
+
+  actor.opacity = opacity;
+
+  if (typeof actor.get_children === "function") {
+    const children = actor.get_children();
+    for (const child of children) {
+      if (child && typeof child.opacity !== "undefined") {
+        child.opacity = opacity;
+      }
+    }
+  }
+}
+
+/**
+ * Updates opacity for a collection of MetaWindows.
+ */
+export function updateWindowOpacity(windows = [], focusMetaWindow = null, options = {}) {
+  const {
+    inactiveOpacity = 204,
+    isOverviewActive = false,
+    floatingSet = new Set(),
+  } = options;
+
+  for (const mw of windows) {
+    if (!mw) continue;
+
+    const isFocused =
+      mw === focusMetaWindow ||
+      (typeof mw.appears_focused === "function" ? mw.appears_focused() : !!mw.appears_focused);
+
+    const isFloat =
+      floatingSet.has(mw) ||
+      (typeof mw.is_floating === "function" ? mw.is_floating() : false);
+
+    const isFullscreen =
+      typeof mw.is_fullscreen === "function" ? mw.is_fullscreen() : !!mw.fullscreen;
+
+    const targetOpacity = resolveWindowOpacity(
+      { isFocused, isFloat, isFullscreen, isOverviewActive },
+      inactiveOpacity
+    );
+
+    applyWindowOpacity(mw, targetOpacity);
+  }
+}
+
+/**
+ * Restores 100% opacity (255) on all window actors and child surfaces.
+ */
+export function resetWindowOpacity(windows = []) {
+  for (const mw of windows) {
+    applyWindowOpacity(mw, 255);
+  }
+}

@@ -1,6 +1,32 @@
-# GlazeWM on GNOME (Linux)
+# GlazeWM for GNOME Shell
 
-Setup tiling window manager di GNOME Shell 50 (Wayland) berbasis ekstensi Forge dengan adaptasi alur kerja GlazeWM (Windows).
+Standalone native tiling window manager extension for GNOME Shell (45–51+) providing GlazeWM-style BSP tiling, proportional resizing, 80% unfocused opacity, and keyboard navigation.
+
+## Architecture & Features
+
+- **Pure BSP Tree Engine** (`extension/src/tree.js`): Pure JavaScript BSP model implementing GlazeWM's proportional resizing (`resize_tiling_container.rs` algorithm conserving sibling sums strictly to 1.0, minimum tile size 5%).
+- **Layout Calculator & Multi-Monitor** (`extension/src/tiler.js`): Computes 4px inner/outer gap subdivision and handles multi-monitor workareas via `Main.layoutManager`.
+- **Window Opacity Controller** (`extension/src/opacity.js`): Injects 80% (`204`) opacity into `MetaWindowActor` and all child `MetaSurfaceActor` objects for Wayland client buffer transparency.
+- **Keybinding Manager** (`extension/src/keybindings.js`): Native GNOME Shell keybinding registration via `Main.wm`.
+- **Extension Lifecycle** (`extension/extension.js`): Standard GNOME Shell ESM entrypoint.
+
+## Installation & Build
+
+```bash
+# Compile GSettings schemas
+make schemas
+
+# Install extension to ~/.local/share/gnome-shell/extensions/glazewm@erickwinz.github.io
+make install
+
+# Run unit tests
+make test
+```
+
+Or run the installation script:
+```bash
+bash scripts/install-local.sh
+```
 
 ## Keybindings Reference
 
@@ -25,17 +51,15 @@ Setup tiling window manager di GNOME Shell 50 (Wayland) berbasis ekstensi Forge 
 - `Alt + I`: Kecilkan tinggi window aktif (-2%).
 - `Alt + O`: Lebarkan tinggi window aktif (+2%).
 
-### Window State & Launchers
+### Window State & Toggles
 - `Alt + Shift + Space`: Toggle floating window.
 - `Alt + V`: Toggle split orientation (horizontal / vertical).
 - `Alt + T`: Toggle tiling mode on / off.
 - `Alt + F`: Toggle fullscreen.
 - `Alt + M`: Minimize window.
 - `Alt + Shift + Q`: Tutup window (close).
-- `Alt + Enter`: Terminal (Ghostty).
-- `Alt + B`: Browser (Google Chrome).
 
 ## Visual Styling
-- **Gap**: `4px`
-- **Border**: Dimatikan (tanpa garis warna di window fokus).
-- **Opacity**: Window aktif `100%`, window non-fokus `80%`.
+- **Gap**: `4px` uniform inner and outer gaps.
+- **Border**: Clean native styling.
+- **Opacity**: Window aktif `100%` (`255`), window non-fokus `80%` (`204`).

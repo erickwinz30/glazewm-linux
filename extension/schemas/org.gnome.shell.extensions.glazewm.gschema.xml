@@ -73,7 +73,7 @@
       <summary>Toggle split direction</summary>
     </key>
     <key name="toggle-tiling" type="as">
-      <default>['&lt;Alt&gt;t']</default>
+      <default>[]</default>
       <summary>Toggle tiling enabled</summary>
     </key>
     <key name="toggle-fullscreen" type="as">

@@ -9,7 +9,6 @@ test("getActionForKey maps GlazeWM shortcuts to correct actions", () => {
   assert.strictEqual(getActionForKey("<Alt>u"), "resize-width-shrink");
   assert.strictEqual(getActionForKey("<Alt><Shift>space"), "toggle-float");
   assert.strictEqual(getActionForKey("<Alt>v"), "toggle-split-direction");
-  assert.strictEqual(getActionForKey("<Alt>t"), "toggle-tiling");
   assert.strictEqual(getActionForKey("<Alt>f"), "toggle-fullscreen");
   assert.strictEqual(getActionForKey("<Alt>1"), "switch-workspace-1");
   assert.strictEqual(getActionForKey("<Alt><Shift>1"), "move-to-workspace-1");

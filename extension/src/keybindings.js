@@ -23,7 +23,7 @@ export const DEFAULT_KEYBINDINGS = [
   // Toggles & Window State
   { schemaKey: "toggle-floating", action: "toggle-float", shortcut: "<Alt><Shift>space" },
   { schemaKey: "toggle-split-direction", action: "toggle-split-direction", shortcut: "<Alt>v" },
-  { schemaKey: "toggle-tiling", action: "toggle-tiling", shortcut: "<Alt>t" },
+  { schemaKey: "toggle-tiling", action: "toggle-tiling", shortcut: "" },
   { schemaKey: "toggle-fullscreen", action: "toggle-fullscreen", shortcut: "<Alt>f" },
   { schemaKey: "toggle-minimize", action: "toggle-minimize", shortcut: "<Alt>m" },
   { schemaKey: "close-window", action: "close-window", shortcut: "<Alt><Shift>q" },

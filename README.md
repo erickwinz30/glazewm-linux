@@ -54,7 +54,6 @@ bash scripts/install-local.sh
 ### Window State & Toggles
 - `Alt + Shift + Space`: Toggle floating window.
 - `Alt + V`: Toggle split orientation (horizontal / vertical).
-- `Alt + T`: Toggle tiling mode on / off.
 - `Alt + F`: Toggle fullscreen.
 - `Alt + M`: Minimize window.
 - `Alt + Shift + Q`: Tutup window (close).

@@ -210,11 +210,8 @@ export default class GlazeWMExtension extends Extension {
   }
 
   _getMonitorIndices() {
-    if (Main.layoutManager?.monitors?.length > 0) {
-      return Main.layoutManager.monitors.map((m) => m.index);
-    }
-    const n = global.display?.get_n_monitors?.() ?? 1;
-    return Array.from({ length: n }, (_, i) => i);
+    const numMonitors = global.display?.get_n_monitors?.() ?? Main.layoutManager?.monitors?.length ?? 1;
+    return Array.from({ length: Math.max(1, numMonitors) }, (_, i) => i);
   }
 
   _ensureWorkspaces() {
@@ -310,7 +307,7 @@ export default class GlazeWMExtension extends Extension {
       .map((actor) => actor.meta_window)
       .filter((mw) => Boolean(mw) && (typeof mw.is_alive !== "function" || mw.is_alive()));
   }
-  _trackWindow(metaWindow) {
+  _ensureWindowTracked(metaWindow) {
     if (!metaWindow || !isWindowTileable(metaWindow)) return;
     const winId = String(metaWindow.get_id());
     if (this._trackedWindows?.has(winId)) return;
@@ -380,7 +377,11 @@ export default class GlazeWMExtension extends Extension {
       onAllWsNotifyId,
       window: metaWindow,
     });
+  }
 
+  _syncWindowToTree(metaWindow) {
+    if (!metaWindow || !this._tree || !isWindowTileable(metaWindow)) return;
+    const winId = String(metaWindow.get_id());
     if (this._floatingWindowIds.has(winId)) return;
 
     const wsIndex = resolveWorkspaceIndex(metaWindow, global.display);
@@ -388,18 +389,31 @@ export default class GlazeWMExtension extends Extension {
     const monNode = this._getMonitorNode(wsIndex, monIndex);
     if (!monNode) return;
 
-    if (!this._tree.findNodeByWindowId(winId)) {
+    let winNode = this._tree.findNodeByWindowId(winId);
+    if (!winNode) {
       const refNode =
         this._lastFocusedNode && monNode.contains(this._lastFocusedNode)
           ? this._lastFocusedNode
           : monNode.children.length > 0
           ? monNode.children[monNode.children.length - 1]
           : null;
-      const node = this._tree.insertWindow(monNode, winId, "after", refNode);
-      node.window = metaWindow;
-      this._lastFocusedNode = node;
+      winNode = this._tree.insertWindow(monNode, winId, "after", refNode);
+      winNode.window = metaWindow;
+      this._lastFocusedNode = winNode;
+    } else {
+      winNode.window = metaWindow;
+      if (!monNode.contains(winNode)) {
+        this._tree.removeNode(winNode);
+        winNode = this._tree.insertWindow(monNode, winId);
+        winNode.window = metaWindow;
+      }
     }
+  }
 
+  _trackWindow(metaWindow) {
+    if (!metaWindow || !isWindowTileable(metaWindow)) return;
+    this._ensureWindowTracked(metaWindow);
+    this._syncWindowToTree(metaWindow);
     this._queueTileAll();
   }
 
@@ -436,7 +450,8 @@ export default class GlazeWMExtension extends Extension {
     }
 
     for (const mw of allWindows) {
-      this._trackWindow(mw);
+      this._ensureWindowTracked(mw);
+      this._syncWindowToTree(mw);
     }
   }
   _getWorkArea(wsIndex, monitorIndex) {

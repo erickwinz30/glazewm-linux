@@ -658,14 +658,9 @@ export default class GlazeWMExtension extends Extension {
 
     const winId = String(mw.get_id());
     const wsIdx = resolveWorkspaceIndex(mw, global.display);
+    const isCurrentlyTiled = Boolean(this._tree?.findNodeByWindowId(winId)) && !this._floatingWindowIds.has(winId);
 
-    if (this._floatingWindowIds.has(winId)) {
-      // Return window to tiling grid immediately
-      this._floatingWindowIds.delete(winId);
-      this._ensureWindowTracked(mw);
-      this._syncWindowToTree(mw);
-      this._tileWorkspace(wsIdx);
-    } else {
+    if (isCurrentlyTiled) {
       // Float and center window
       this._floatingWindowIds.add(winId);
       this._removeWindow(mw);
@@ -686,6 +681,12 @@ export default class GlazeWMExtension extends Extension {
           mw.move_resize_frame(true, floatX, floatY, floatWidth, floatHeight);
         }
       } catch (err) {}
+      this._tileWorkspace(wsIdx);
+    } else {
+      // Return window to tiling grid immediately
+      this._floatingWindowIds.delete(winId);
+      this._ensureWindowTracked(mw);
+      this._syncWindowToTree(mw);
       this._tileWorkspace(wsIdx);
     }
     this._updateOpacity();

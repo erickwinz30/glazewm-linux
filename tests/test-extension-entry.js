@@ -10,6 +10,9 @@ test("extension.js exports default Extension subclass", () => {
   assert.ok(content.includes("monitors-changed"));
   assert.ok(content.includes("notify::focus-window"));
   assert.ok(content.includes("this._signals = []"));
+  assert.ok(content.includes("this._trackedWindows = new Map()"));
+  assert.ok(content.includes("_trackWindow(metaWindow)"));
+  assert.ok(content.includes("move_frame(true, rect.x, rect.y)"));
   assert.ok(content.includes("resetWindowOpacity"));
   assert.ok(/import\s*\{[^}]*resetWindowOpacity[^}]*\}\s*from\s*"\.\/src\/opacity\.js"/.test(content));
 });

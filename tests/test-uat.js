@@ -161,3 +161,30 @@ test("UAT Scenario 7: Unfocused opacity applies 235 (92%) and focused/floating/f
   assert.strictEqual(resolveWindowOpacity({ isFocused: false, isFullscreen: true }, 235), 255);
   assert.strictEqual(resolveWindowOpacity({ isFocused: false, isOverviewActive: true }, 235), 255);
 });
+
+test("UAT Scenario 8: Toggling window between tiled and floating retiles dynamically", () => {
+  const tree = new Tree();
+  const ws = tree.createNode(tree.root, NODE_TYPES.WORKSPACE, "ws-0");
+  const mon = tree.createNode(ws, NODE_TYPES.MONITOR, "mon-0", LAYOUT_TYPES.HSPLIT);
+  const workArea = { x: 0, y: 0, width: 1000, height: 1000 };
+
+  const w1 = tree.insertWindow(mon, "w1");
+  const w2 = tree.insertWindow(mon, "w2", "after", w1);
+
+  // Both tiled: 500 / 500
+  let r = computeLayout(mon, workArea, 0);
+  assert.strictEqual(r["w1"].width, 500);
+  assert.strictEqual(r["w2"].width, 500);
+
+  // Float w2 -> w1 expands to full 1000
+  tree.removeNode(w2);
+  r = computeLayout(mon, workArea, 0);
+  assert.strictEqual(r["w1"].width, 1000);
+  assert.strictEqual(r["w2"], undefined);
+
+  // Unfloat w2 -> re-inserts and splits 500 / 500 again
+  const w2New = tree.insertWindow(mon, "w2", "after", w1);
+  r = computeLayout(mon, workArea, 0);
+  assert.strictEqual(r["w1"].width, 500);
+  assert.strictEqual(r["w2"].width, 500);
+});

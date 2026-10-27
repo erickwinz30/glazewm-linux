@@ -654,18 +654,23 @@ export default class GlazeWMExtension extends Extension {
 
   _toggleFloatingFocused() {
     const mw = global.display?.focus_window;
-    if (!mw) return;
+    if (!mw || !isWindowTileable(mw)) return;
 
     const winId = String(mw.get_id());
+    const wsIdx = resolveWorkspaceIndex(mw, global.display);
+
     if (this._floatingWindowIds.has(winId)) {
+      // Return window to tiling grid immediately
       this._floatingWindowIds.delete(winId);
-      this._onWindowCreated(mw);
+      this._ensureWindowTracked(mw);
+      this._syncWindowToTree(mw);
+      this._tileWorkspace(wsIdx);
     } else {
+      // Float and center window
       this._floatingWindowIds.add(winId);
       this._removeWindow(mw);
       try {
         const monIdx = resolveMonitorForWindow(mw, global.display);
-        const wsIdx = resolveWorkspaceIndex(mw, global.display);
         const workArea = this._getWorkArea(wsIdx, monIdx);
         const floatWidth = Math.min(1100, Math.round(workArea.width * 0.65));
         const floatHeight = Math.min(750, Math.round(workArea.height * 0.75));
@@ -681,6 +686,7 @@ export default class GlazeWMExtension extends Extension {
           mw.move_resize_frame(true, floatX, floatY, floatWidth, floatHeight);
         }
       } catch (err) {}
+      this._tileWorkspace(wsIdx);
     }
     this._updateOpacity();
   }

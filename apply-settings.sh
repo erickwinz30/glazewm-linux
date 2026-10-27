@@ -4,6 +4,7 @@ set -euo pipefail
 # Workspaces & Multi-monitor
 gsettings set org.gnome.mutter dynamic-workspaces false
 gsettings set org.gnome.mutter workspaces-only-on-primary false
+gsettings set org.gnome.mutter center-new-windows false
 gsettings set org.gnome.desktop.wm.preferences num-workspaces 9
 # Forge settings
 gsettings set org.gnome.shell.extensions.forge focus-border-toggle false

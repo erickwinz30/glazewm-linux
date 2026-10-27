@@ -10,6 +10,7 @@ test("metadata.json contains valid GNOME 45-51 manifest", () => {
   assert.ok(metadata["shell-version"].includes("50"));
   assert.ok(metadata["shell-version"].includes("51"));
   assert.deepStrictEqual(metadata["session-modes"], ["user", "unlock-dialog"]);
+  assert.strictEqual(metadata["settings-schema"], "org.gnome.shell.extensions.glazewm");
 });
 
 test("schema xml exists and compiles with glib-compile-schemas", () => {

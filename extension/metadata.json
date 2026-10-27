@@ -16,5 +16,6 @@
     "unlock-dialog"
   ],
   "url": "https://github.com/erickwinz30/glazewm-linux",
+  "settings-schema": "org.gnome.shell.extensions.glazewm",
   "version": 1
 }

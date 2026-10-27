@@ -335,7 +335,7 @@ export default class GlazeWMExtension extends Extension {
         const mw = node?.window;
         if (mw && !mw.is_fullscreen?.()) {
           try {
-            mw.unmaximize(Meta.MaximizeFlags.BOTH);
+            mw.unmaximize();
             mw.move_resize_frame(true, rect.x, rect.y, rect.width, rect.height);
           } catch (err) {
             // Window may have closed or changed during layout

@@ -31,9 +31,9 @@ import { KeybindingManager } from "./src/keybindings.js";
 export default class GlazeWMExtension extends Extension {
   enable() {
     this._settings = this.getSettings("org.gnome.shell.extensions.glazewm");
-    this._signals = [];
     this._floatingWindowIds = new Set();
     this._tileIdleId = 0;
+    this._lastFocusedNode = null;
     this._previousWorkspaceIndex = 0;
     this._activeWorkspaceIndex = 0;
     // Initialize BSP Tree
@@ -54,9 +54,12 @@ export default class GlazeWMExtension extends Extension {
       this._rebuildTree();
       this._tileAll();
     });
-
     const display = global.display;
     this._connectSignal(display, "notify::focus-window", () => {
+      const focused = this._getFocusedNode();
+      if (focused) {
+        this._lastFocusedNode = focused;
+      }
       this._updateOpacity();
     });
 
@@ -136,6 +139,7 @@ export default class GlazeWMExtension extends Extension {
 
     // Clean up tree and state
     this._floatingWindowIds.clear();
+    this._lastFocusedNode = null;
     this._tree = null;
     this._settings = null;
   }
@@ -223,13 +227,18 @@ export default class GlazeWMExtension extends Extension {
     return monNode;
   }
   _getAllMetaWindows() {
+    if (global.display && typeof global.display.get_tab_list === "function") {
+      const tabList = global.display.get_tab_list(Meta.TabList.NORMAL, null);
+      if (tabList && tabList.length > 0) {
+        return tabList;
+      }
+    }
     if (typeof global.get_window_actors !== "function") return [];
     return global
       .get_window_actors()
       .map((actor) => actor.meta_window)
       .filter((mw) => Boolean(mw));
   }
-
   _onWindowCreated(metaWindow) {
     if (!metaWindow || !isWindowTileable(metaWindow)) return;
 
@@ -248,20 +257,19 @@ export default class GlazeWMExtension extends Extension {
     if (!monNode) return;
 
     if (!this._tree.findNodeByWindowId(winId)) {
-      const refNode = this._getFocusedNode();
-      const insertRef = refNode && refNode.parent === monNode ? refNode : null;
-      const node = this._tree.insertWindow(monNode, winId, "after", insertRef);
+      const refNode =
+        this._lastFocusedNode && this._lastFocusedNode.parent === monNode
+          ? this._lastFocusedNode
+          : monNode.children.length > 0
+          ? monNode.children[monNode.children.length - 1]
+          : null;
+      const node = this._tree.insertWindow(monNode, winId, "after", refNode);
       node.window = metaWindow;
+      this._lastFocusedNode = node;
     }
 
     // Schedule tiling on idle so Mutter placement engine doesn't center the window afterwards
     this._queueTileAll();
-
-    // Also tile when the window commits its first frame
-    const firstFrameId = metaWindow.connect("first-frame", () => {
-      metaWindow.disconnect(firstFrameId);
-      this._queueTileAll();
-    });
   }
 
   _removeWindow(metaWindow) {
@@ -269,9 +277,12 @@ export default class GlazeWMExtension extends Extension {
     const winId = String(metaWindow.get_id());
     const node = this._tree.findNodeByWindowId(winId);
     if (node) {
+      if (this._lastFocusedNode === node) {
+        this._lastFocusedNode = null;
+      }
       this._tree.removeNode(node);
       if (this._isTilingEnabled()) {
-        this._tileAll();
+        this._queueTileAll();
       }
     }
     this._updateOpacity();
@@ -279,9 +290,16 @@ export default class GlazeWMExtension extends Extension {
 
   _rebuildTree() {
     if (!this._tree) return;
-    this._ensureWorkspaces();
-
     const allWindows = this._getAllMetaWindows().filter(isWindowTileable);
+    const activeWinIds = new Set(allWindows.map((w) => String(w.get_id())));
+
+    // Prune stale / closed window nodes
+    for (const winNode of this._tree.getWindows()) {
+      if (!activeWinIds.has(winNode.id)) {
+        this._tree.removeNode(winNode);
+      }
+    }
+
     for (const mw of allWindows) {
       const winId = String(mw.get_id());
       if (this._floatingWindowIds.has(winId)) continue;

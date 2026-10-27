@@ -8,6 +8,7 @@ import { Extension } from "resource:///org/gnome/shell/extensions/extension.js";
 import * as Main from "resource:///org/gnome/shell/ui/main.js";
 import Meta from "gi://Meta";
 import Shell from "gi://Shell";
+import GLib from "gi://GLib";
 import {
   Tree,
   NODE_TYPES,
@@ -32,9 +33,9 @@ export default class GlazeWMExtension extends Extension {
     this._settings = this.getSettings("org.gnome.shell.extensions.glazewm");
     this._signals = [];
     this._floatingWindowIds = new Set();
+    this._tileIdleId = 0;
     this._previousWorkspaceIndex = 0;
     this._activeWorkspaceIndex = 0;
-
     // Initialize BSP Tree
     this._tree = new Tree();
     this._ensureWorkspaces();
@@ -124,6 +125,11 @@ export default class GlazeWMExtension extends Extension {
       }
     }
     this._signals = [];
+
+    if (this._tileIdleId) {
+      GLib.source_remove(this._tileIdleId);
+      this._tileIdleId = 0;
+    }
 
     // Reset window opacities to 255
     resetWindowOpacity(this._getAllMetaWindows());
@@ -242,14 +248,20 @@ export default class GlazeWMExtension extends Extension {
     if (!monNode) return;
 
     if (!this._tree.findNodeByWindowId(winId)) {
-      const node = this._tree.insertWindow(monNode, winId);
+      const refNode = this._getFocusedNode();
+      const insertRef = refNode && refNode.parent === monNode ? refNode : null;
+      const node = this._tree.insertWindow(monNode, winId, "after", insertRef);
       node.window = metaWindow;
     }
-    if (this._isTilingEnabled()) {
-      this._tileAll();
-    }
-    this._updateOpacity();
-  }
+
+    // Schedule tiling on idle so Mutter placement engine doesn't center the window afterwards
+    this._queueTileAll();
+
+    // Also tile when the window commits its first frame
+    const firstFrameId = metaWindow.connect("first-frame", () => {
+      metaWindow.disconnect(firstFrameId);
+      this._queueTileAll();
+    });
 
   _removeWindow(metaWindow) {
     if (!this._tree || !metaWindow) return;
@@ -315,6 +327,18 @@ export default class GlazeWMExtension extends Extension {
     return { x: 0, y: 0, width: 1920, height: 1080 };
   }
 
+  _queueTileAll() {
+    if (this._tileIdleId) return;
+    this._tileIdleId = GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
+      this._tileIdleId = 0;
+      if (this._isTilingEnabled() && this._tree) {
+        this._tileAll();
+      }
+      this._updateOpacity();
+      return GLib.SOURCE_REMOVE;
+    });
+  }
+
   _tileAll() {
     if (!this._isTilingEnabled() || !this._tree) return;
 
@@ -336,6 +360,13 @@ export default class GlazeWMExtension extends Extension {
         if (mw && !mw.is_fullscreen?.()) {
           try {
             mw.unmaximize();
+            const actor = mw.get_compositor_private?.();
+            if (actor && typeof actor.remove_all_transitions === "function") {
+              actor.remove_all_transitions();
+            }
+            if (typeof mw.move_frame === "function") {
+              mw.move_frame(true, rect.x, rect.y);
+            }
             mw.move_resize_frame(true, rect.x, rect.y, rect.width, rect.height);
           } catch (err) {
             // Window may have closed or changed during layout

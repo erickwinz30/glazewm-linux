@@ -97,19 +97,27 @@ test("isWindowTileable filters out dialogs and transients", () => {
     get_transient_for: () => null,
   };
 
+  const gjsNormalWin = {
+    is_override_redirect: () => false,
+    get_window_type: () => 0,
+    window_type: () => 0,
+    get_transient_for: () => null,
+  };
+
   const dialogWin = {
     is_override_redirect: () => false,
-    window_type: 1, // Meta.WindowType.DIALOG
+    get_window_type: () => 1,
     get_transient_for: () => null,
   };
 
   const transientWin = {
     is_override_redirect: () => false,
-    window_type: 0,
+    get_window_type: () => 0,
     get_transient_for: () => ({}),
   };
 
   assert.strictEqual(isWindowTileable(normalWin), true);
+  assert.strictEqual(isWindowTileable(gjsNormalWin), true);
   assert.strictEqual(isWindowTileable(dialogWin), false);
   assert.strictEqual(isWindowTileable(transientWin), false);
 });

@@ -144,10 +144,21 @@ export function isWindowTileable(metaWindow) {
   if (typeof metaWindow.is_override_redirect === "function" && metaWindow.is_override_redirect()) {
     return false;
   }
+
+  let winType = 0;
+  if (typeof metaWindow.get_window_type === "function") {
+    winType = metaWindow.get_window_type();
+  } else if (typeof metaWindow.window_type === "function") {
+    winType = metaWindow.window_type();
+  } else if (typeof metaWindow.window_type === "number") {
+    winType = metaWindow.window_type;
+  }
+
   // Meta.WindowType.NORMAL is 0
-  if (metaWindow.window_type !== undefined && metaWindow.window_type !== 0) {
+  if (winType !== 0) {
     return false;
   }
+
   if (typeof metaWindow.get_transient_for === "function" && metaWindow.get_transient_for() !== null) {
     return false;
   }

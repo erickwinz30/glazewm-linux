@@ -188,3 +188,94 @@ test("UAT Scenario 8: Toggling window between tiled and floating retiles dynamic
   assert.strictEqual(r["w1"].width, 500);
   assert.strictEqual(r["w2"].width, 500);
 });
+
+test("UAT Scenario 9: Proportional resizing algorithm matches GlazeWM algorithm", () => {
+  const tree = new Tree();
+  const parent = tree.createNode(null, NODE_TYPES.CON, "parent", LAYOUT_TYPES.HSPLIT);
+  const win1 = tree.createNode(parent, NODE_TYPES.WINDOW, "win1");
+  const win2 = tree.createNode(parent, NODE_TYPES.WINDOW, "win2");
+  win1.percent = 0.5;
+  win2.percent = 0.5;
+
+  // Grow win1 by 0.05 (5%) -> win1: 0.55, win2: 0.45
+  resizeTilingNode(win1, 0.05, 0.05);
+  assert.strictEqual(Math.round(win1.percent * 100) / 100, 0.55);
+  assert.strictEqual(Math.round(win2.percent * 100) / 100, 0.45);
+  assert.strictEqual(Math.round((win1.percent + win2.percent) * 100) / 100, 1.0);
+
+  // Shrink win1 by 0.10 -> win1: 0.45, win2: 0.55
+  resizeTilingNode(win1, -0.10, 0.05);
+  assert.strictEqual(Math.round(win1.percent * 100) / 100, 0.45);
+  assert.strictEqual(Math.round(win2.percent * 100) / 100, 0.55);
+  assert.strictEqual(Math.round((win1.percent + win2.percent) * 100) / 100, 1.0);
+});
+
+test("UAT Scenario 10: Keybindings mapping strictly aligns with personal_keybinds_preferences.yaml", () => {
+  import("../extension/src/keybindings.js").then(({ getActionForKey, DEFAULT_KEYBINDINGS }) => {
+    // Focus
+    assert.strictEqual(getActionForKey("<Alt>j"), "focus-left");
+    assert.strictEqual(getActionForKey("<Alt>l"), "focus-right");
+
+    // Move / Swap
+    assert.strictEqual(getActionForKey("<Alt><Shift>j"), "swap-left");
+    assert.strictEqual(getActionForKey("<Alt><Shift>l"), "swap-right");
+    assert.strictEqual(getActionForKey("<Alt><Shift>i"), "swap-up");
+    assert.strictEqual(getActionForKey("<Alt><Shift>k"), "swap-down");
+
+    // Resize
+    assert.strictEqual(getActionForKey("<Alt>u"), "resize-width-shrink");
+    assert.strictEqual(getActionForKey("<Alt>p"), "resize-width-grow");
+    assert.strictEqual(getActionForKey("<Alt>i"), "resize-height-shrink");
+    assert.strictEqual(getActionForKey("<Alt>o"), "resize-height-grow");
+
+    // State Toggles
+    assert.strictEqual(getActionForKey("<Alt><Shift>space"), "toggle-float");
+    assert.strictEqual(getActionForKey("<Alt>v"), "toggle-split-direction");
+    assert.strictEqual(getActionForKey("<Alt>f"), "toggle-fullscreen");
+    assert.strictEqual(getActionForKey("<Alt>m"), "toggle-minimize");
+    assert.strictEqual(getActionForKey("<Alt><Shift>q"), "close-window");
+
+    // Recent workspace
+    assert.strictEqual(getActionForKey("<Alt>y"), "toggle-recent-workspace");
+
+    // Workspaces 1..9
+    for (let i = 1; i <= 9; i++) {
+      assert.strictEqual(getActionForKey(`<Alt>${i}`), `switch-workspace-${i}`);
+      assert.strictEqual(getActionForKey(`<Alt><Shift>${i}`), `move-to-workspace-${i}`);
+    }
+
+    // No clashing: <Alt>t is NOT registered by GlazeWM (free for recent-workspace cycle)
+    assert.strictEqual(getActionForKey("<Alt>t"), null);
+  });
+});
+
+test("UAT Scenario 11: Moving window between workspaces updates both workspaces cleanly", () => {
+  const tree = new Tree();
+  const ws0 = tree.createNode(tree.root, NODE_TYPES.WORKSPACE, "ws-0");
+  const mon0 = tree.createNode(ws0, NODE_TYPES.MONITOR, "mon-0", LAYOUT_TYPES.HSPLIT);
+
+  const ws1 = tree.createNode(tree.root, NODE_TYPES.WORKSPACE, "ws-1");
+  const mon1 = tree.createNode(ws1, NODE_TYPES.MONITOR, "mon-0", LAYOUT_TYPES.HSPLIT);
+
+  const w1 = tree.insertWindow(mon0, "w1");
+  const w2 = tree.insertWindow(mon0, "w2", "after", w1);
+
+  // ws-0 has 2 windows
+  assert.strictEqual(mon0.children.length, 2);
+  assert.strictEqual(mon1.children.length, 0);
+
+  // Move w2 from ws-0 to ws-1
+  tree.removeNode(w2);
+  const w2OnWs1 = tree.insertWindow(mon1, "w2");
+
+  // Both workspaces have 1 window taking 100%
+  assert.strictEqual(mon0.children.length, 1);
+  assert.strictEqual(mon1.children.length, 1);
+
+  const workArea = { x: 0, y: 0, width: 1000, height: 1000 };
+  const r0 = computeLayout(mon0, workArea, 0);
+  const r1 = computeLayout(mon1, workArea, 0);
+
+  assert.strictEqual(r0["w1"].width, 1000);
+  assert.strictEqual(r1["w2"].width, 1000);
+});

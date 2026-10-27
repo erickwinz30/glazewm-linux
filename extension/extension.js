@@ -262,6 +262,7 @@ export default class GlazeWMExtension extends Extension {
       metaWindow.disconnect(firstFrameId);
       this._queueTileAll();
     });
+  }
 
   _removeWindow(metaWindow) {
     if (!this._tree || !metaWindow) return;

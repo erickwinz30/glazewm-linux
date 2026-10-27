@@ -17,7 +17,8 @@ test: schemas
 	node --test tests/*.js
 
 check:
-	node --check extension/extension.js extension/src/*.js
+	node --input-type=module --check < extension/extension.js
+	node --check extension/src/*.js
 
 clean:
 	rm -f extension/schemas/gschemas.compiled

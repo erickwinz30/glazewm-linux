@@ -1,0 +1,20 @@
+{
+  "uuid": "glazewm@erickwinz.github.io",
+  "name": "GlazeWM for GNOME",
+  "description": "GlazeWM-style tiling window manager for GNOME Shell",
+  "shell-version": [
+    "45",
+    "46",
+    "47",
+    "48",
+    "49",
+    "50",
+    "51"
+  ],
+  "session-modes": [
+    "user",
+    "unlock-dialog"
+  ],
+  "url": "https://github.com/erickwinz30/glazewm-linux",
+  "version": 1
+}

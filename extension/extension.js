@@ -1,0 +1,501 @@
+/**
+ * GlazeWM GNOME Shell Extension.
+ * Standalone tiling window manager providing BSP tiling, proportional resizing,
+ * 80% unfocused opacity, and native keybindings.
+ */
+
+import { Extension } from "resource:///org/gnome/shell/extensions/extension.js";
+import * as Main from "resource:///org/gnome/shell/ui/main.js";
+import Meta from "gi://Meta";
+
+import {
+  Tree,
+  NODE_TYPES,
+  LAYOUT_TYPES,
+  resizeTilingNode,
+  findContainerToResize,
+} from "./src/tree.js";
+import {
+  computeLayout,
+  resolveMonitorForWindow,
+  resolveWorkspaceIndex,
+  isWindowTileable,
+} from "./src/tiler.js";
+import {
+  updateWindowOpacity,
+  resetWindowOpacity,
+} from "./src/opacity.js";
+import { KeybindingManager } from "./src/keybindings.js";
+
+export default class GlazeWMExtension extends Extension {
+  enable() {
+    this._settings = this.getSettings();
+    this._signals = [];
+    this._floatingWindowIds = new Set();
+    this._previousWorkspaceIndex = 0;
+    this._activeWorkspaceIndex = 0;
+
+    // Initialize BSP Tree
+    this._tree = new Tree();
+    this._ensureWorkspaces();
+
+    // Initialize Keybindings
+    this._keybindings = new KeybindingManager({
+      settings: this._settings,
+      wm: Main.wm,
+      handlers: this._createKeybindingHandlers(),
+      shellMode: ShellModeSafe(),
+    });
+    this._keybindings.enable();
+
+    // Connect GNOME Shell Display & Layout signals
+    this._connectSignal(Main.layoutManager, "monitors-changed", () => {
+      this._rebuildTree();
+      this._tileAll();
+    });
+
+    const display = global.display;
+    this._connectSignal(display, "notify::focus-window", () => {
+      this._updateOpacity();
+    });
+
+    this._connectSignal(display, "window-created", (_, metaWindow) => {
+      this._onWindowCreated(metaWindow);
+    });
+
+    const wsManager = display.get_workspace_manager();
+    if (wsManager) {
+      this._activeWorkspaceIndex = wsManager.get_active_workspace_index();
+      this._previousWorkspaceIndex = this._activeWorkspaceIndex;
+
+      this._connectSignal(wsManager, "active-workspace-changed", () => {
+        const current = wsManager.get_active_workspace_index();
+        if (current !== this._activeWorkspaceIndex) {
+          this._previousWorkspaceIndex = this._activeWorkspaceIndex;
+          this._activeWorkspaceIndex = current;
+        }
+        this._tileAll();
+        this._updateOpacity();
+      });
+    }
+
+    if (Main.overview) {
+      this._connectSignal(Main.overview, "showing", () => {
+        this._updateOpacity(true);
+      });
+      this._connectSignal(Main.overview, "hiding", () => {
+        this._updateOpacity(false);
+      });
+    }
+
+    // Connect settings change signals
+    this._connectSignal(this._settings, "changed::gap-size", () => this._tileAll());
+    this._connectSignal(this._settings, "changed::unfocused-opacity", () => this._updateOpacity());
+    this._connectSignal(this._settings, "changed::tiling-enabled", () => {
+      if (this._isTilingEnabled()) {
+        this._tileAll();
+      }
+    });
+
+    // Initial tiling and opacity pass
+    this._rebuildTree();
+    this._tileAll();
+    this._updateOpacity();
+  }
+
+  disable() {
+    // Unbind keybindings immediately
+    if (this._keybindings) {
+      this._keybindings.disable();
+      this._keybindings = null;
+    }
+
+    // Disconnect all tracked signals
+    for (const { source, id } of this._signals) {
+      try {
+        source.disconnect(id);
+      } catch (err) {
+        // Ignore disconnect errors during teardown
+      }
+    }
+    this._signals = [];
+
+    // Reset window opacities to 255
+    resetWindowOpacity(this._getAllMetaWindows());
+
+    // Clean up tree and state
+    this._floatingWindowIds.clear();
+    this._tree = null;
+    this._settings = null;
+  }
+
+  _isTilingEnabled() {
+    return this._settings ? this._settings.get_boolean("tiling-enabled") : true;
+  }
+
+  _getGapSize() {
+    return this._settings ? this._settings.get_uint("gap-size") : 4;
+  }
+
+  _getUnfocusedOpacity() {
+    return this._settings ? this._settings.get_uint("unfocused-opacity") : 204;
+  }
+
+  _connectSignal(source, name, handler) {
+    if (source && typeof source.connect === "function") {
+      const id = source.connect(name, handler);
+      this._signals.push({ source, id });
+      return id;
+    }
+    return 0;
+  }
+
+  _ensureWorkspaces() {
+    if (!this._tree) return;
+    const numWorkspaces = 9;
+    for (let i = 0; i < numWorkspaces; i++) {
+      const wsId = `ws-${i}`;
+      let wsNode = this._tree.findNode(
+        (n) => n.type === NODE_TYPES.WORKSPACE && n.id === wsId
+      );
+      if (!wsNode) {
+        this._tree.createNode(
+          this._tree.root,
+          NODE_TYPES.WORKSPACE,
+          wsId,
+          LAYOUT_TYPES.HSPLIT
+        );
+      }
+    }
+  }
+
+  _getWorkspaceNode(workspaceIndex) {
+    this._ensureWorkspaces();
+    const wsId = `ws-${workspaceIndex}`;
+    return this._tree.findNode(
+      (n) => n.type === NODE_TYPES.WORKSPACE && n.id === wsId
+    );
+  }
+
+  _getAllMetaWindows() {
+    if (typeof global.get_window_actors !== "function") return [];
+    return global
+      .get_window_actors()
+      .map((actor) => actor.meta_window)
+      .filter((mw) => Boolean(mw));
+  }
+
+  _onWindowCreated(metaWindow) {
+    if (!metaWindow || !isWindowTileable(metaWindow)) return;
+
+    // Connect unmanaged / destroyed signal to remove from tree
+    const unmanagedId = metaWindow.connect("unmanaged", () => {
+      metaWindow.disconnect(unmanagedId);
+      this._removeWindow(metaWindow);
+    });
+
+    const winId = String(metaWindow.get_id());
+    if (this._floatingWindowIds.has(winId)) return;
+
+    const wsIndex = resolveWorkspaceIndex(metaWindow, global.display);
+    const wsNode = this._getWorkspaceNode(wsIndex);
+    if (!wsNode) return;
+
+    if (!this._tree.findNodeByWindowId(winId)) {
+      const node = this._tree.insertWindow(wsNode, winId);
+      node.window = metaWindow;
+    }
+
+    if (this._isTilingEnabled()) {
+      this._tileAll();
+    }
+    this._updateOpacity();
+  }
+
+  _removeWindow(metaWindow) {
+    if (!this._tree || !metaWindow) return;
+    const winId = String(metaWindow.get_id());
+    const node = this._tree.findNodeByWindowId(winId);
+    if (node) {
+      this._tree.removeNode(node);
+      if (this._isTilingEnabled()) {
+        this._tileAll();
+      }
+    }
+    this._updateOpacity();
+  }
+
+  _rebuildTree() {
+    if (!this._tree) return;
+    this._ensureWorkspaces();
+
+    const allWindows = this._getAllMetaWindows().filter(isWindowTileable);
+    for (const mw of allWindows) {
+      const winId = String(mw.get_id());
+      if (this._floatingWindowIds.has(winId)) continue;
+
+      const wsIndex = resolveWorkspaceIndex(mw, global.display);
+      const wsNode = this._getWorkspaceNode(wsIndex);
+      if (!wsNode) continue;
+
+      let winNode = this._tree.findNodeByWindowId(winId);
+      if (!winNode) {
+        winNode = this._tree.insertWindow(wsNode, winId);
+        winNode.window = mw;
+      } else {
+        winNode.window = mw;
+      }
+    }
+  }
+
+  _getWorkArea(wsIndex, monitorIndex) {
+    const display = global.display;
+    const wsManager = display ? display.get_workspace_manager() : null;
+    const ws = wsManager ? wsManager.get_workspace_by_index(wsIndex) : null;
+
+    if (ws && typeof ws.get_work_area_for_monitor === "function") {
+      const wa = ws.get_work_area_for_monitor(monitorIndex);
+      if (wa && wa.width > 0 && wa.height > 0) return wa;
+    }
+
+    if (Main.layoutManager && typeof Main.layoutManager.getWorkAreaForMonitor === "function") {
+      const wa = Main.layoutManager.getWorkAreaForMonitor(monitorIndex);
+      if (wa && wa.width > 0 && wa.height > 0) return wa;
+    }
+
+    const mon = Main.layoutManager?.monitors?.[monitorIndex];
+    if (mon) {
+      return { x: mon.x, y: mon.y, width: mon.width, height: mon.height };
+    }
+
+    return { x: 0, y: 0, width: 1920, height: 1080 };
+  }
+
+  _tileAll() {
+    if (!this._isTilingEnabled() || !this._tree) return;
+
+    const gapSize = this._getGapSize();
+    const wsManager = global.display?.get_workspace_manager();
+    const activeWsIndex = wsManager ? wsManager.get_active_workspace_index() : 0;
+    const wsNode = this._getWorkspaceNode(activeWsIndex);
+    if (!wsNode) return;
+
+    const monitorIndex = global.display?.get_current_monitor?.() ?? 0;
+    const workArea = this._getWorkArea(activeWsIndex, monitorIndex);
+    const rects = computeLayout(wsNode, workArea, gapSize);
+
+    for (const [winId, rect] of Object.entries(rects)) {
+      const node = this._tree.findNodeByWindowId(winId);
+      const mw = node?.window;
+      if (mw && !mw.is_fullscreen?.()) {
+        try {
+          mw.unmaximize(Meta.MaximizeFlags.BOTH);
+          mw.move_resize_frame(true, rect.x, rect.y, rect.width, rect.height);
+        } catch (err) {
+          // Window may have closed or changed during layout
+        }
+      }
+    }
+  }
+
+  _updateOpacity(isOverviewActive = false) {
+    if (!this._settings) return;
+    const inactiveOpacity = this._getUnfocusedOpacity();
+    const focusMw = global.display?.focus_window || null;
+    const allWindows = this._getAllMetaWindows();
+
+    const floatingMwSet = new Set();
+    for (const mw of allWindows) {
+      if (this._floatingWindowIds.has(String(mw.get_id()))) {
+        floatingMwSet.add(mw);
+      }
+    }
+
+    updateWindowOpacity(allWindows, focusMw, {
+      inactiveOpacity,
+      isOverviewActive,
+      floatingSet: floatingMwSet,
+    });
+  }
+
+  _createKeybindingHandlers() {
+    return {
+      "focus-left": () => this._directionalFocus(-1),
+      "focus-right": () => this._directionalFocus(1),
+      "swap-left": () => this._directionalSwap(-1),
+      "swap-right": () => this._directionalSwap(1),
+      "swap-up": () => this._directionalSwap(-1),
+      "swap-down": () => this._directionalSwap(1),
+
+      "resize-width-grow": () => this._resizeFocused(0.02, true),
+      "resize-width-shrink": () => this._resizeFocused(-0.02, true),
+      "resize-height-grow": () => this._resizeFocused(0.02, false),
+      "resize-height-shrink": () => this._resizeFocused(-0.02, false),
+
+      "toggle-float": () => this._toggleFloatingFocused(),
+      "toggle-split-direction": () => this._toggleSplitDirection(),
+      "toggle-tiling": () => this._toggleTiling(),
+      "toggle-fullscreen": () => this._toggleFullscreenFocused(),
+      "toggle-minimize": () => this._toggleMinimizeFocused(),
+      "close-window": () => this._closeFocused(),
+
+      "toggle-recent-workspace": () => this._switchToWorkspace(this._previousWorkspaceIndex),
+
+      ...Array.from({ length: 9 }).reduce((acc, _, idx) => {
+        acc[`switch-workspace-${idx + 1}`] = () => this._switchToWorkspace(idx);
+        acc[`move-to-workspace-${idx + 1}`] = () => this._moveFocusedToWorkspace(idx);
+        return acc;
+      }, {}),
+    };
+  }
+
+  _getFocusedNode() {
+    const mw = global.display?.focus_window;
+    if (!mw || !this._tree) return null;
+    return this._tree.findNodeByWindowId(String(mw.get_id()));
+  }
+
+  _directionalFocus(direction) {
+    const node = this._getFocusedNode();
+    if (!node || !node.parent) return;
+
+    const siblings = node.parent.children;
+    const idx = siblings.indexOf(node);
+    const targetIdx = idx + direction;
+
+    if (targetIdx >= 0 && targetIdx < siblings.length) {
+      const target = siblings[targetIdx];
+      const win = target.type === NODE_TYPES.WINDOW ? target.window : this._tree.getWindows(target)[0]?.window;
+      if (win && typeof win.activate === "function") {
+        win.activate(global.get_current_time());
+      }
+    }
+  }
+
+  _directionalSwap(direction) {
+    const node = this._getFocusedNode();
+    if (!node || !node.parent) return;
+
+    const siblings = node.parent.children;
+    const idx = siblings.indexOf(node);
+    const targetIdx = idx + direction;
+
+    if (targetIdx >= 0 && targetIdx < siblings.length) {
+      const target = siblings[targetIdx];
+      this._tree.swapNodes(node, target);
+      this._tileAll();
+    }
+  }
+
+  _resizeFocused(delta, isWidth) {
+    const node = this._getFocusedNode();
+    if (!node) return;
+
+    const target = findContainerToResize(node, isWidth);
+    if (target) {
+      resizeTilingNode(target, delta, 0.05);
+      this._tileAll();
+    }
+  }
+
+  _toggleFloatingFocused() {
+    const mw = global.display?.focus_window;
+    if (!mw) return;
+
+    const winId = String(mw.get_id());
+    if (this._floatingWindowIds.has(winId)) {
+      this._floatingWindowIds.delete(winId);
+      this._onWindowCreated(mw);
+    } else {
+      this._floatingWindowIds.add(winId);
+      this._removeWindow(mw);
+    }
+    this._updateOpacity();
+  }
+
+  _toggleSplitDirection() {
+    const node = this._getFocusedNode();
+    if (!node || !node.parent) return;
+
+    const parent = node.parent;
+    parent.layout =
+      parent.layout === LAYOUT_TYPES.HSPLIT
+        ? LAYOUT_TYPES.VSPLIT
+        : LAYOUT_TYPES.HSPLIT;
+    this._tileAll();
+  }
+
+  _toggleTiling() {
+    if (!this._settings) return;
+    const current = this._settings.get_boolean("tiling-enabled");
+    this._settings.set_boolean("tiling-enabled", !current);
+  }
+
+  _toggleFullscreenFocused() {
+    const mw = global.display?.focus_window;
+    if (!mw) return;
+    if (typeof mw.is_fullscreen === "function" && mw.is_fullscreen()) {
+      mw.unmake_fullscreen();
+    } else if (typeof mw.make_fullscreen === "function") {
+      mw.make_fullscreen();
+    }
+  }
+
+  _toggleMinimizeFocused() {
+    const mw = global.display?.focus_window;
+    if (mw && typeof mw.minimize === "function") {
+      mw.minimize();
+    }
+  }
+
+  _closeFocused() {
+    const mw = global.display?.focus_window;
+    if (mw && typeof mw.delete === "function") {
+      mw.delete(global.get_current_time());
+    }
+  }
+
+  _switchToWorkspace(index) {
+    const wsManager = global.display?.get_workspace_manager();
+    if (!wsManager) return;
+    const ws = wsManager.get_workspace_by_index(index);
+    if (ws && typeof ws.activate === "function") {
+      ws.activate(global.get_current_time());
+    }
+  }
+
+  _moveFocusedToWorkspace(targetWsIndex) {
+    const mw = global.display?.focus_window;
+    if (!mw) return;
+
+    const wsManager = global.display?.get_workspace_manager();
+    if (!wsManager) return;
+
+    const targetWs = wsManager.get_workspace_by_index(targetWsIndex);
+    if (targetWs && typeof mw.change_workspace === "function") {
+      mw.change_workspace(targetWs);
+
+      const winId = String(mw.get_id());
+      const oldNode = this._tree.findNodeByWindowId(winId);
+      if (oldNode) {
+        this._tree.removeNode(oldNode);
+      }
+
+      const targetWsNode = this._getWorkspaceNode(targetWsIndex);
+      if (targetWsNode) {
+        const newNode = this._tree.insertWindow(targetWsNode, winId);
+        newNode.window = mw;
+      }
+
+      this._tileAll();
+      this._updateOpacity();
+    }
+  }
+}
+
+function ShellModeSafe() {
+  if (typeof Shell !== "undefined" && Shell.ActionMode) {
+    return Shell.ActionMode.NORMAL | Shell.ActionMode.OVERVIEW;
+  }
+  return 0;
+}

@@ -1,0 +1,115 @@
+import test from "node:test";
+import assert from "node:assert";
+import { Tree, NODE_TYPES, LAYOUT_TYPES } from "../extension/src/tree.js";
+import { computeLayout, resolveWorkspaceIndex, isWindowTileable } from "../extension/src/tiler.js";
+
+test("computeLayout splits workArea with 4px gaps correctly", () => {
+  const tree = new Tree();
+  const root = tree.createNode(null, NODE_TYPES.CON, "root", LAYOUT_TYPES.HSPLIT);
+  const left = tree.createNode(root, NODE_TYPES.WINDOW, "win1");
+  const right = tree.createNode(root, NODE_TYPES.WINDOW, "win2");
+  left.percent = 0.5;
+  right.percent = 0.5;
+
+  const workArea = { x: 0, y: 0, width: 1000, height: 800 };
+  const rects = computeLayout(root, workArea, 4);
+
+  assert.ok(rects["win1"].width > 0);
+  assert.ok(rects["win2"].x > rects["win1"].x + rects["win1"].width);
+  assert.strictEqual(rects["win1"].height, rects["win2"].height);
+
+  // Exact gap verification
+  assert.strictEqual(rects["win1"].x, 4);
+  assert.strictEqual(rects["win1"].y, 4);
+  assert.strictEqual(rects["win2"].x - (rects["win1"].x + rects["win1"].width), 4);
+  assert.strictEqual(workArea.width - (rects["win2"].x + rects["win2"].width), 4);
+});
+
+test("computeLayout with single window occupies full work area minus outer gaps", () => {
+  const tree = new Tree();
+  const root = tree.createNode(null, NODE_TYPES.CON, "root", LAYOUT_TYPES.HSPLIT);
+  const win = tree.createNode(root, NODE_TYPES.WINDOW, "solo");
+  win.percent = 1.0;
+
+  const workArea = { x: 100, y: 50, width: 1920, height: 1080 };
+  const rects = computeLayout(root, workArea, 4);
+
+  assert.deepStrictEqual(rects["solo"], {
+    x: 104,
+    y: 54,
+    width: 1912,
+    height: 1072,
+  });
+});
+
+test("computeLayout supports nested containers (HSPLIT and VSPLIT)", () => {
+  const tree = new Tree();
+  const root = tree.createNode(null, NODE_TYPES.CON, "root", LAYOUT_TYPES.HSPLIT);
+  const left = tree.createNode(root, NODE_TYPES.WINDOW, "leftWin");
+  const rightCon = tree.createNode(root, NODE_TYPES.CON, "rightCon", LAYOUT_TYPES.VSPLIT);
+  const topWin = tree.createNode(rightCon, NODE_TYPES.WINDOW, "topWin");
+  const bottomWin = tree.createNode(rightCon, NODE_TYPES.WINDOW, "bottomWin");
+
+  left.percent = 0.5;
+  rightCon.percent = 0.5;
+  topWin.percent = 0.5;
+  bottomWin.percent = 0.5;
+
+  const workArea = { x: 0, y: 0, width: 1000, height: 800 };
+  const rects = computeLayout(root, workArea, 4);
+
+  assert.ok(rects["leftWin"]);
+  assert.ok(rects["topWin"]);
+  assert.ok(rects["bottomWin"]);
+
+  // topWin and bottomWin should share the same x-coordinate and width
+  assert.strictEqual(rects["topWin"].x, rects["bottomWin"].x);
+  assert.strictEqual(rects["topWin"].width, rects["bottomWin"].width);
+  // bottomWin should be below topWin with 4px gap
+  assert.strictEqual(rects["bottomWin"].y - (rects["topWin"].y + rects["topWin"].height), 4);
+});
+
+test("resolveWorkspaceIndex falls back to active workspace if window workspace is null", () => {
+  const mockDisplay = {
+    get_workspace_manager: () => ({
+      get_active_workspace_index: () => 3,
+    }),
+  };
+
+  const winWithWs = {
+    get_workspace: () => ({
+      index: () => 1,
+    }),
+  };
+
+  const winNullWs = {
+    get_workspace: () => null,
+  };
+
+  assert.strictEqual(resolveWorkspaceIndex(winWithWs, mockDisplay), 1);
+  assert.strictEqual(resolveWorkspaceIndex(winNullWs, mockDisplay), 3);
+});
+
+test("isWindowTileable filters out dialogs and transients", () => {
+  const normalWin = {
+    is_override_redirect: () => false,
+    window_type: 0, // Meta.WindowType.NORMAL
+    get_transient_for: () => null,
+  };
+
+  const dialogWin = {
+    is_override_redirect: () => false,
+    window_type: 1, // Meta.WindowType.DIALOG
+    get_transient_for: () => null,
+  };
+
+  const transientWin = {
+    is_override_redirect: () => false,
+    window_type: 0,
+    get_transient_for: () => ({}),
+  };
+
+  assert.strictEqual(isWindowTileable(normalWin), true);
+  assert.strictEqual(isWindowTileable(dialogWin), false);
+  assert.strictEqual(isWindowTileable(transientWin), false);
+});

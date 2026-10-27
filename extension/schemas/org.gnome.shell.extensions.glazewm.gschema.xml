@@ -1,0 +1,172 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist gettext-domain="glazewm">
+  <schema id="org.gnome.shell.extensions.glazewm" path="/org/gnome/shell/extensions/glazewm/">
+    <key name="gap-size" type="u">
+      <default>4</default>
+      <summary>Gap size in pixels</summary>
+      <description>Inner and outer padding between windows and screen edges in pixels.</description>
+    </key>
+    <key name="unfocused-opacity" type="u">
+      <default>204</default>
+      <summary>Unfocused window opacity (0-255)</summary>
+      <description>Opacity level for unfocused tiling windows. 204 corresponds to 80%.</description>
+    </key>
+    <key name="tiling-enabled" type="b">
+      <default>true</default>
+      <summary>Enable tiling</summary>
+      <description>Whether tiling window management is active.</description>
+    </key>
+
+    <!-- Keybindings: Navigation -->
+    <key name="focus-left" type="as">
+      <default>['&lt;Alt&gt;j']</default>
+      <summary>Focus left window</summary>
+    </key>
+    <key name="focus-right" type="as">
+      <default>['&lt;Alt&gt;l']</default>
+      <summary>Focus right window</summary>
+    </key>
+
+    <!-- Keybindings: Swapping / Moving -->
+    <key name="move-left" type="as">
+      <default>['&lt;Alt&gt;&lt;Shift&gt;j']</default>
+      <summary>Swap window left</summary>
+    </key>
+    <key name="move-right" type="as">
+      <default>['&lt;Alt&gt;&lt;Shift&gt;l']</default>
+      <summary>Swap window right</summary>
+    </key>
+    <key name="move-up" type="as">
+      <default>['&lt;Alt&gt;&lt;Shift&gt;i']</default>
+      <summary>Swap window up</summary>
+    </key>
+    <key name="move-down" type="as">
+      <default>['&lt;Alt&gt;&lt;Shift&gt;k']</default>
+      <summary>Swap window down</summary>
+    </key>
+
+    <!-- Keybindings: Resizing -->
+    <key name="resize-width-shrink" type="as">
+      <default>['&lt;Alt&gt;u']</default>
+      <summary>Shrink focused window width</summary>
+    </key>
+    <key name="resize-width-grow" type="as">
+      <default>['&lt;Alt&gt;p']</default>
+      <summary>Grow focused window width</summary>
+    </key>
+    <key name="resize-height-shrink" type="as">
+      <default>['&lt;Alt&gt;i']</default>
+      <summary>Shrink focused window height</summary>
+    </key>
+    <key name="resize-height-grow" type="as">
+      <default>['&lt;Alt&gt;o']</default>
+      <summary>Grow focused window height</summary>
+    </key>
+
+    <!-- Keybindings: State Toggles -->
+    <key name="toggle-floating" type="as">
+      <default>['&lt;Alt&gt;&lt;Shift&gt;space']</default>
+      <summary>Toggle window floating mode</summary>
+    </key>
+    <key name="toggle-split-direction" type="as">
+      <default>['&lt;Alt&gt;v']</default>
+      <summary>Toggle split direction</summary>
+    </key>
+    <key name="toggle-tiling" type="as">
+      <default>['&lt;Alt&gt;t']</default>
+      <summary>Toggle tiling enabled</summary>
+    </key>
+    <key name="toggle-fullscreen" type="as">
+      <default>['&lt;Alt&gt;f']</default>
+      <summary>Toggle fullscreen mode</summary>
+    </key>
+    <key name="toggle-minimize" type="as">
+      <default>['&lt;Alt&gt;m']</default>
+      <summary>Toggle minimize window</summary>
+    </key>
+    <key name="close-window" type="as">
+      <default>['&lt;Alt&gt;&lt;Shift&gt;q']</default>
+      <summary>Close focused window</summary>
+    </key>
+
+    <!-- Keybindings: Workspaces 1..9 -->
+    <key name="switch-workspace-1" type="as">
+      <default>['&lt;Alt&gt;1']</default>
+      <summary>Switch to workspace 1</summary>
+    </key>
+    <key name="switch-workspace-2" type="as">
+      <default>['&lt;Alt&gt;2']</default>
+      <summary>Switch to workspace 2</summary>
+    </key>
+    <key name="switch-workspace-3" type="as">
+      <default>['&lt;Alt&gt;3']</default>
+      <summary>Switch to workspace 3</summary>
+    </key>
+    <key name="switch-workspace-4" type="as">
+      <default>['&lt;Alt&gt;4']</default>
+      <summary>Switch to workspace 4</summary>
+    </key>
+    <key name="switch-workspace-5" type="as">
+      <default>['&lt;Alt&gt;5']</default>
+      <summary>Switch to workspace 5</summary>
+    </key>
+    <key name="switch-workspace-6" type="as">
+      <default>['&lt;Alt&gt;6']</default>
+      <summary>Switch to workspace 6</summary>
+    </key>
+    <key name="switch-workspace-7" type="as">
+      <default>['&lt;Alt&gt;7']</default>
+      <summary>Switch to workspace 7</summary>
+    </key>
+    <key name="switch-workspace-8" type="as">
+      <default>['&lt;Alt&gt;8']</default>
+      <summary>Switch to workspace 8</summary>
+    </key>
+    <key name="switch-workspace-9" type="as">
+      <default>['&lt;Alt&gt;9']</default>
+      <summary>Switch to workspace 9</summary>
+    </key>
+
+    <key name="move-to-workspace-1" type="as">
+      <default>['&lt;Alt&gt;&lt;Shift&gt;1']</default>
+      <summary>Move window to workspace 1</summary>
+    </key>
+    <key name="move-to-workspace-2" type="as">
+      <default>['&lt;Alt&gt;&lt;Shift&gt;2']</default>
+      <summary>Move window to workspace 2</summary>
+    </key>
+    <key name="move-to-workspace-3" type="as">
+      <default>['&lt;Alt&gt;&lt;Shift&gt;3']</default>
+      <summary>Move window to workspace 3</summary>
+    </key>
+    <key name="move-to-workspace-4" type="as">
+      <default>['&lt;Alt&gt;&lt;Shift&gt;4']</default>
+      <summary>Move window to workspace 4</summary>
+    </key>
+    <key name="move-to-workspace-5" type="as">
+      <default>['&lt;Alt&gt;&lt;Shift&gt;5']</default>
+      <summary>Move window to workspace 5</summary>
+    </key>
+    <key name="move-to-workspace-6" type="as">
+      <default>['&lt;Alt&gt;&lt;Shift&gt;6']</default>
+      <summary>Move window to workspace 6</summary>
+    </key>
+    <key name="move-to-workspace-7" type="as">
+      <default>['&lt;Alt&gt;&lt;Shift&gt;7']</default>
+      <summary>Move window to workspace 7</summary>
+    </key>
+    <key name="move-to-workspace-8" type="as">
+      <default>['&lt;Alt&gt;&lt;Shift&gt;8']</default>
+      <summary>Move window to workspace 8</summary>
+    </key>
+    <key name="move-to-workspace-9" type="as">
+      <default>['&lt;Alt&gt;&lt;Shift&gt;9']</default>
+      <summary>Move window to workspace 9</summary>
+    </key>
+
+    <key name="toggle-recent-workspace" type="as">
+      <default>['&lt;Alt&gt;y']</default>
+      <summary>Switch to most recently focused workspace</summary>
+    </key>
+  </schema>
+</schemalist>

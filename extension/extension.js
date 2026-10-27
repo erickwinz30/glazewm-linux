@@ -469,11 +469,10 @@ export default class GlazeWMExtension extends Extension {
       "swap-up": () => this._directionalSwap(-1),
       "swap-down": () => this._directionalSwap(1),
 
-      "resize-width-grow": () => this._resizeFocused(0.02, true),
-      "resize-width-shrink": () => this._resizeFocused(-0.02, true),
-      "resize-height-grow": () => this._resizeFocused(0.02, false),
-      "resize-height-shrink": () => this._resizeFocused(-0.02, false),
-
+      "resize-width-grow": () => this._resizeFocused(0.05, true),
+      "resize-width-shrink": () => this._resizeFocused(-0.05, true),
+      "resize-height-grow": () => this._resizeFocused(0.05, false),
+      "resize-height-shrink": () => this._resizeFocused(-0.05, false),
       "toggle-float": () => this._toggleFloatingFocused(),
       "toggle-split-direction": () => this._toggleSplitDirection(),
       "toggle-tiling": () => this._toggleTiling(),

@@ -264,18 +264,6 @@ export function findContainerToResize(focusNode, isWidthResize) {
     }
     current = parent;
   }
-
-  // Fallback: search for any parent with siblings
-  current = focusNode;
-  while (current && current.parent) {
-    const parent = current.parent;
-    const siblings = parent.children.filter((c) => c !== current && c.isTiling());
-    if (siblings.length >= 1) {
-      return current;
-    }
-    current = parent;
-  }
-
   return null;
 }
 

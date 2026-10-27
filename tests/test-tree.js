@@ -54,6 +54,8 @@ test("findContainerToResize finds ancestor with matching layout and siblings", (
   // For width resize (isWidthResize = true), vCon is VSPLIT, so climb to vCon's parent (hCon).
   // In hCon (HSPLIT), vCon has sibling win3.
   const widthTarget = findContainerToResize(win1, true);
+  // win3 has no vertical siblings (only horizontal in hCon), so height resize returns null
+  assert.strictEqual(findContainerToResize(win3, false), null);
   assert.strictEqual(widthTarget, vCon);
 });
 

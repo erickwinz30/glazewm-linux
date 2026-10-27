@@ -71,6 +71,15 @@ export default class GlazeWMExtension extends Extension {
       });
     }
 
+    if (Main.wm) {
+      this._connectSignal(Main.wm, "minimize", () => {
+        this._queueTileAll();
+      });
+      this._connectSignal(Main.wm, "unminimize", () => {
+        this._queueTileAll();
+      });
+    }
+
     this._connectSignal(display, "window-created", (_, metaWindow) => {
       this._onWindowCreated(metaWindow);
     });
@@ -90,6 +99,7 @@ export default class GlazeWMExtension extends Extension {
           this._previousWorkspaceIndex = this._activeWorkspaceIndex;
           this._activeWorkspaceIndex = current;
         }
+        this._rebuildTree();
         this._queueTileAll();
         this._updateOpacity();
       });
@@ -233,12 +243,30 @@ export default class GlazeWMExtension extends Extension {
     return monNode;
   }
   _getAllMetaWindows() {
-    if (global.display && typeof global.display.get_tab_list === "function") {
-      const tabList = global.display.get_tab_list(Meta.TabList.NORMAL, null);
-      if (tabList && tabList.length > 0) {
-        return tabList;
+    const list = [];
+    const display = global.display;
+    const wsManager = display ? display.get_workspace_manager() : null;
+
+    if (display && wsManager && typeof display.get_tab_list === "function") {
+      const numWs = wsManager.get_n_workspaces();
+      for (let i = 0; i < numWs; i++) {
+        const ws = wsManager.get_workspace_by_index(i);
+        if (ws) {
+          const wsWindows = display.get_tab_list(Meta.TabList.NORMAL, ws);
+          if (wsWindows) {
+            for (const w of wsWindows) {
+              if (w && !list.includes(w)) {
+                list.push(w);
+              }
+            }
+          }
+        }
+      }
+      if (list.length > 0) {
+        return list;
       }
     }
+
     if (typeof global.get_window_actors !== "function") return [];
     return global
       .get_window_actors()
@@ -250,11 +278,17 @@ export default class GlazeWMExtension extends Extension {
 
     // Connect unmanaged signal to remove from tree
     let sizeChangedId = 0;
+    let wsChangedId = 0;
+
     const unmanagedId = metaWindow.connect("unmanaged", () => {
       metaWindow.disconnect(unmanagedId);
       if (sizeChangedId) {
         metaWindow.disconnect(sizeChangedId);
         sizeChangedId = 0;
+      }
+      if (wsChangedId) {
+        metaWindow.disconnect(wsChangedId);
+        wsChangedId = 0;
       }
       this._removeWindow(metaWindow);
     });
@@ -272,8 +306,12 @@ export default class GlazeWMExtension extends Extension {
         }
       }
     });
-    const winId = String(metaWindow.get_id());
-    if (this._floatingWindowIds.has(winId)) return;
+
+    // Track workspace migration (auto-move-windows, overview drag)
+    wsChangedId = metaWindow.connect("workspace-changed", () => {
+      this._rebuildTree();
+      this._queueTileAll();
+    });
 
     const wsIndex = resolveWorkspaceIndex(metaWindow, global.display);
     const monIndex = resolveMonitorForWindow(metaWindow, global.display);
@@ -406,9 +444,10 @@ export default class GlazeWMExtension extends Extension {
         const mw = node?.window;
         if (!mw) continue;
 
-        // Skip windows that are dead, hidden/minimized, or fullscreen
+        // Skip windows that are dead, minimized, or fullscreen
         if (typeof mw.is_alive === "function" && !mw.is_alive()) continue;
-        if (typeof mw.is_hidden === "function" && mw.is_hidden()) continue;
+        if (typeof mw.is_minimized === "function" && mw.is_minimized()) continue;
+        if (mw.minimized) continue;
         if (typeof mw.is_fullscreen === "function" && mw.is_fullscreen()) continue;
 
         // Window MUST have a live compositor actor before moving on Wayland

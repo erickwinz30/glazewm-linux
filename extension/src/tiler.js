@@ -34,11 +34,29 @@ export function computeLayout(containerNode, workArea, gapSize = 4) {
       return;
     }
 
-    const tilingChildren = node.children.filter((c) => c.isTiling());
+    const tilingChildren = node.children.filter((c) => {
+      if (!c.isTiling()) return false;
+      const mw = c.window;
+      if (mw) {
+        if (typeof mw.is_minimized === "function" && mw.is_minimized()) return false;
+        if (mw.minimized) return false;
+      }
+      return true;
+    });
     if (tilingChildren.length === 0) return;
 
     if (tilingChildren.length === 1) {
-      subdivide(tilingChildren[0], area);
+      const child = tilingChildren[0];
+      if (child.type === NODE_TYPES.WINDOW) {
+        rects[child.id] = {
+          x: area.x,
+          y: area.y,
+          width: area.width,
+          height: area.height,
+        };
+        return;
+      }
+      subdivide(child, area);
       return;
     }
 
@@ -162,5 +180,17 @@ export function isWindowTileable(metaWindow) {
   if (typeof metaWindow.get_transient_for === "function" && metaWindow.get_transient_for() !== null) {
     return false;
   }
+
+  // Exclude sticky windows (PiP, all-workspace pinned windows, widgets)
+  if (typeof metaWindow.is_on_all_workspaces === "function" && metaWindow.is_on_all_workspaces()) {
+    return false;
+  }
+  if (typeof metaWindow.is_always_on_all_workspaces === "function" && metaWindow.is_always_on_all_workspaces()) {
+    return false;
+  }
+  if (typeof metaWindow.is_skip_taskbar === "function" && metaWindow.is_skip_taskbar()) {
+    return false;
+  }
+
   return true;
 }

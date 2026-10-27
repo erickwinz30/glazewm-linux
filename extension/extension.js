@@ -306,11 +306,16 @@ export default class GlazeWMExtension extends Extension {
         }
       }
     });
-
-    // Track workspace migration (auto-move-windows, overview drag)
     wsChangedId = metaWindow.connect("workspace-changed", () => {
       this._rebuildTree();
-      this._queueTileAll();
+      const wsManager = global.display?.get_workspace_manager();
+      const activeWs = wsManager ? wsManager.get_active_workspace_index() : 0;
+      const targetWs = resolveWorkspaceIndex(metaWindow, global.display);
+      this._tileWorkspace(activeWs);
+      if (targetWs !== activeWs) {
+        this._tileWorkspace(targetWs);
+      }
+      this._updateOpacity();
     });
 
     const wsIndex = resolveWorkspaceIndex(metaWindow, global.display);
@@ -423,20 +428,17 @@ export default class GlazeWMExtension extends Extension {
       return GLib.SOURCE_REMOVE;
     });
   }
-
-  _tileAll() {
+  _tileWorkspace(wsIndex) {
     if (!this._isTilingEnabled() || !this._tree) return;
 
     const gapSize = this._getGapSize();
-    const wsManager = global.display?.get_workspace_manager();
-    const activeWsIndex = wsManager ? wsManager.get_active_workspace_index() : 0;
     const numMonitors = global.display?.get_n_monitors?.() ?? (Main.layoutManager?.monitors?.length || 1);
 
     for (let m = 0; m < numMonitors; m++) {
-      const monNode = this._getMonitorNode(activeWsIndex, m);
+      const monNode = this._getMonitorNode(wsIndex, m);
       if (!monNode || monNode.children.length === 0) continue;
 
-      const workArea = this._getWorkArea(activeWsIndex, m);
+      const workArea = this._getWorkArea(wsIndex, m);
       const rects = computeLayout(monNode, workArea, gapSize);
 
       for (const [winId, rect] of Object.entries(rects)) {
@@ -477,6 +479,12 @@ export default class GlazeWMExtension extends Extension {
         }
       }
     }
+  }
+
+  _tileAll() {
+    const wsManager = global.display?.get_workspace_manager();
+    const activeWsIndex = wsManager ? wsManager.get_active_workspace_index() : 0;
+    this._tileWorkspace(activeWsIndex);
   }
 
   _updateOpacity(isOverviewActive = false) {
@@ -651,25 +659,37 @@ export default class GlazeWMExtension extends Extension {
     const wsManager = global.display?.get_workspace_manager();
     if (!wsManager) return;
 
+    const currentWsIndex = wsManager.get_active_workspace_index();
     const targetWs = wsManager.get_workspace_by_index(targetWsIndex);
-    if (targetWs && typeof mw.change_workspace === "function") {
-      mw.change_workspace(targetWs);
+    if (!targetWs || typeof mw.change_workspace !== "function") return;
 
-      const winId = String(mw.get_id());
-      const oldNode = this._tree.findNodeByWindowId(winId);
-      if (oldNode) {
-        this._tree.removeNode(oldNode);
-      }
+    mw.change_workspace(targetWs);
 
-      const monIndex = resolveMonitorForWindow(mw, global.display);
-      const monNode = this._getMonitorNode(targetWsIndex, monIndex);
-      if (monNode) {
-        const newNode = this._tree.insertWindow(monNode, winId);
-        newNode.window = mw;
-      }
-      this._queueTileAll();
-      this._updateOpacity();
+    const winId = String(mw.get_id());
+    const oldNode = this._tree.findNodeByWindowId(winId);
+    if (oldNode) {
+      this._tree.removeNode(oldNode);
     }
+
+    const monIndex = resolveMonitorForWindow(mw, global.display);
+    const targetMonNode = this._getMonitorNode(targetWsIndex, monIndex);
+    if (targetMonNode) {
+      const newNode = this._tree.insertWindow(targetMonNode, winId);
+      newNode.window = mw;
+    }
+
+    // Focus remaining window on current workspace so it's not left empty/unfocused
+    const currentMonNode = this._getMonitorNode(currentWsIndex, monIndex);
+    if (currentMonNode && currentMonNode.children.length > 0) {
+      const nextFocus = currentMonNode.children[0]?.window;
+      if (nextFocus && typeof nextFocus.activate === "function") {
+        nextFocus.activate(global.get_current_time());
+      }
+    }
+    // Retile both source workspace and destination workspace
+    this._tileWorkspace(currentWsIndex);
+    this._tileWorkspace(targetWsIndex);
+    this._updateOpacity();
   }
 }
 

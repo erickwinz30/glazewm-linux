@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert";
 import { Tree, NODE_TYPES, LAYOUT_TYPES } from "../extension/src/tree.js";
-import { computeLayout, resolveWorkspaceIndex, isWindowTileable } from "../extension/src/tiler.js";
+import { computeLayout, resolveWorkspaceIndex, isWindowTileable, isPictureInPictureWindow } from "../extension/src/tiler.js";
 
 test("computeLayout splits workArea with 4px gaps correctly", () => {
   const tree = new Tree();
@@ -120,4 +120,45 @@ test("isWindowTileable filters out dialogs and transients", () => {
   assert.strictEqual(isWindowTileable(gjsNormalWin), true);
   assert.strictEqual(isWindowTileable(dialogWin), false);
   assert.strictEqual(isWindowTileable(transientWin), false);
+});
+
+test("isPictureInPictureWindow detects PiP windows and excludes them from tiling", () => {
+  const chromePip = {
+    is_override_redirect: () => false,
+    get_window_type: () => 0,
+    get_transient_for: () => null,
+    get_title: () => "Picture in picture",
+  };
+
+  const firefoxPip = {
+    is_override_redirect: () => false,
+    get_window_type: () => 0,
+    get_transient_for: () => null,
+    get_title: () => "Picture-in-Picture",
+  };
+
+  const rolePip = {
+    is_override_redirect: () => false,
+    get_window_type: () => 0,
+    get_transient_for: () => null,
+    get_title: () => "Video Stream",
+    get_role: () => "PictureInPicture",
+  };
+
+  const pipAble = {
+    is_override_redirect: () => false,
+    get_window_type: () => 0,
+    get_transient_for: () => null,
+    _isPipAble: true,
+  };
+
+  assert.strictEqual(isPictureInPictureWindow(chromePip), true);
+  assert.strictEqual(isPictureInPictureWindow(firefoxPip), true);
+  assert.strictEqual(isPictureInPictureWindow(rolePip), true);
+  assert.strictEqual(isPictureInPictureWindow(pipAble), true);
+
+  assert.strictEqual(isWindowTileable(chromePip), false);
+  assert.strictEqual(isWindowTileable(firefoxPip), false);
+  assert.strictEqual(isWindowTileable(rolePip), false);
+  assert.strictEqual(isWindowTileable(pipAble), false);
 });

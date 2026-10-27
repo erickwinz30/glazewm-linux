@@ -21,10 +21,10 @@ import {
   resolveMonitorForWindow,
   resolveWorkspaceIndex,
   isWindowTileable,
+  isPictureInPictureWindow,
 } from "./src/tiler.js";
 import {
   updateWindowOpacity,
-  resetWindowOpacity,
 } from "./src/opacity.js";
 import { KeybindingManager } from "./src/keybindings.js";
 
@@ -286,6 +286,7 @@ export default class GlazeWMExtension extends Extension {
     // Connect unmanaged signal to remove from tree
     let sizeChangedId = 0;
     let wsChangedId = 0;
+    let titleNotifyId = 0;
 
     const unmanagedId = metaWindow.connect("unmanaged", () => {
       metaWindow.disconnect(unmanagedId);
@@ -297,7 +298,23 @@ export default class GlazeWMExtension extends Extension {
         metaWindow.disconnect(wsChangedId);
         wsChangedId = 0;
       }
+      if (titleNotifyId) {
+        metaWindow.disconnect(titleNotifyId);
+        titleNotifyId = 0;
+      }
       this._removeWindow(metaWindow);
+    });
+
+    // Chrome/Firefox sets PiP title ~50ms after creation; remove from tiling on title update
+    titleNotifyId = metaWindow.connect("notify::title", () => {
+      if (isPictureInPictureWindow(metaWindow)) {
+        if (titleNotifyId) {
+          metaWindow.disconnect(titleNotifyId);
+          titleNotifyId = 0;
+        }
+        this._removeWindow(metaWindow);
+        this._queueTileAll();
+      }
     });
 
     // Connect size-changed once to tile as soon as client buffer geometry is ready

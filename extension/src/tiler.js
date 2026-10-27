@@ -153,7 +153,52 @@ export function resolveWorkspaceIndex(metaWindow, display) {
   }
   return 0;
 }
+/**
+ * Detects Picture-in-Picture windows (Chrome, Firefox, Safari, pip-on-top, etc.)
+ */
+export function isPictureInPictureWindow(metaWindow) {
+  if (!metaWindow) return false;
 
+  if (metaWindow._isPipAble === true) return true;
+
+  const title = typeof metaWindow.get_title === "function"
+    ? metaWindow.get_title()
+    : metaWindow.title;
+
+  if (typeof title === "string") {
+    const t = title.trim().toLowerCase();
+    if (
+      t === "picture in picture" ||
+      t === "picture-in-picture" ||
+      t.includes("picture in picture") ||
+      t.includes("picture-in-picture") ||
+      t.endsWith(" - pip") ||
+      t === "pip"
+    ) {
+      return true;
+    }
+  }
+
+  const role = typeof metaWindow.get_role === "function"
+    ? metaWindow.get_role()
+    : metaWindow.role;
+  if (typeof role === "string" && role.toLowerCase() === "pictureinpicture") {
+    return true;
+  }
+
+  const isAbove = typeof metaWindow.is_above === "function"
+    ? metaWindow.is_above()
+    : Boolean(metaWindow.above);
+  const isAllWorkspaces = typeof metaWindow.is_on_all_workspaces === "function"
+    ? metaWindow.is_on_all_workspaces()
+    : Boolean(metaWindow.on_all_workspaces);
+
+  if (isAbove && isAllWorkspaces) {
+    return true;
+  }
+
+  return false;
+}
 /**
  * Checks whether a MetaWindow is eligible for tiling management.
  */
@@ -180,8 +225,12 @@ export function isWindowTileable(metaWindow) {
   if (typeof metaWindow.get_transient_for === "function" && metaWindow.get_transient_for() !== null) {
     return false;
   }
+  // Exclude Picture-in-Picture windows
+  if (isPictureInPictureWindow(metaWindow)) {
+    return false;
+  }
 
-  // Exclude sticky windows (PiP, all-workspace pinned windows, widgets)
+  // Exclude sticky windows (all-workspace pinned windows, widgets)
   if (typeof metaWindow.is_on_all_workspaces === "function" && metaWindow.is_on_all_workspaces()) {
     return false;
   }

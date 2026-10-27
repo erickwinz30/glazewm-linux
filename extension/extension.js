@@ -102,10 +102,13 @@ export default class GlazeWMExtension extends Extension {
         }
         this._rebuildTree();
         const monNode = this._getMonitorNode(current, 0);
-        if (monNode && monNode.children.length > 0) {
-          const firstWin = monNode.children[0]?.window;
-          if (firstWin && typeof firstWin.activate === "function") {
-            firstWin.activate(global.get_current_time());
+        if (monNode) {
+          const wins = this._tree.getWindows(monNode);
+          const firstWin = wins[0]?.window;
+          if (firstWin && (typeof firstWin.is_alive !== "function" || firstWin.is_alive())) {
+            if (typeof firstWin.activate === "function") {
+              firstWin.activate(global.get_current_time());
+            }
           }
         }
         this._queueTileAll();
@@ -590,6 +593,7 @@ export default class GlazeWMExtension extends Extension {
   _getFocusedNode() {
     const mw = global.display?.focus_window;
     if (!mw || !this._tree) return null;
+    if (typeof mw.is_alive === "function" && !mw.is_alive()) return null;
     return this._tree.findNodeByWindowId(String(mw.get_id()));
   }
 
@@ -742,10 +746,13 @@ export default class GlazeWMExtension extends Extension {
 
     // Focus remaining window on current workspace so it's not left empty/unfocused
     const currentMonNode = this._getMonitorNode(currentWsIndex, monIndex);
-    if (currentMonNode && currentMonNode.children.length > 0) {
-      const nextFocus = currentMonNode.children[0]?.window;
-      if (nextFocus && typeof nextFocus.activate === "function") {
-        nextFocus.activate(global.get_current_time());
+    if (currentMonNode) {
+      const remainingWins = this._tree.getWindows(currentMonNode);
+      const nextFocus = remainingWins[0]?.window;
+      if (nextFocus && (typeof nextFocus.is_alive !== "function" || nextFocus.is_alive())) {
+        if (typeof nextFocus.activate === "function") {
+          nextFocus.activate(global.get_current_time());
+        }
       }
     }
     // Retile both source workspace and destination workspace

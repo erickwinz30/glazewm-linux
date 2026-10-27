@@ -154,13 +154,12 @@ export default class GlazeWMExtension extends Extension {
   _isTilingEnabled() {
     return this._settings ? this._settings.get_boolean("tiling-enabled") : true;
   }
-
   _getGapSize() {
     return this._settings ? this._settings.get_uint("gap-size") : 4;
   }
 
   _getUnfocusedOpacity() {
-    return this._settings ? this._settings.get_uint("unfocused-opacity") : 204;
+    return this._settings ? this._settings.get_uint("unfocused-opacity") : 235;
   }
 
   _connectSignal(source, name, handler) {

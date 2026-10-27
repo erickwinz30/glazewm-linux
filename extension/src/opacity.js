@@ -6,7 +6,7 @@
 /**
  * Resolves target opacity (0-255) for a window based on its current state.
  */
-export function resolveWindowOpacity(state = {}, inactiveOpacity = 204) {
+export function resolveWindowOpacity(state = {}, inactiveOpacity = 235) {
   const {
     isFocused = false,
     isFloat = false,
@@ -54,7 +54,7 @@ export function applyWindowOpacity(metaWindow, opacity) {
  */
 export function updateWindowOpacity(windows = [], focusMetaWindow = null, options = {}) {
   const {
-    inactiveOpacity = 204,
+    inactiveOpacity = 235,
     isOverviewActive = false,
     floatingSet = new Set(),
   } = options;

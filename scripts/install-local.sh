@@ -10,6 +10,11 @@ cp -r extension/* "${DEST}/"
 
 echo "Compiling GSettings schemas..."
 glib-compile-schemas "${DEST}/schemas/"
+
+# Also install to user glib-2.0 schemas so gsettings CLI can read/write directly
+mkdir -p "${HOME}/.local/share/glib-2.0/schemas"
+cp extension/schemas/*.xml "${HOME}/.local/share/glib-2.0/schemas/"
+glib-compile-schemas "${HOME}/.local/share/glib-2.0/schemas/"
 echo "Ensuring user extensions master switch is enabled..."
 gsettings set org.gnome.shell disable-user-extensions false || true
 echo "Registering extension in GSettings enabled-extensions..."

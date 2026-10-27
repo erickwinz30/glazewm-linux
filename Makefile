@@ -12,6 +12,9 @@ install: schemas
 	mkdir -p $(INSTALL_DIR)
 	cp -r extension/* $(INSTALL_DIR)/
 	glib-compile-schemas $(INSTALL_DIR)/schemas/
+	mkdir -p $(HOME)/.local/share/glib-2.0/schemas
+	cp extension/schemas/*.xml $(HOME)/.local/share/glib-2.0/schemas/
+	glib-compile-schemas $(HOME)/.local/share/glib-2.0/schemas/
 
 test: schemas
 	node --test tests/*.js

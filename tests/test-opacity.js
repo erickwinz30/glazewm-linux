@@ -4,7 +4,7 @@ import { resolveWindowOpacity, applyWindowOpacity, resetWindowOpacity } from "..
 
 test("resolveWindowOpacity gives 255 to focused and 204 to unfocused", () => {
   assert.strictEqual(resolveWindowOpacity({ isFocused: true, isFloat: false }), 255);
-  assert.strictEqual(resolveWindowOpacity({ isFocused: false, isFloat: false }), 204);
+  assert.strictEqual(resolveWindowOpacity({ isFocused: false, isFloat: false }), 235);
   assert.strictEqual(resolveWindowOpacity({ isFocused: false, isFloat: true }), 255);
 });
 

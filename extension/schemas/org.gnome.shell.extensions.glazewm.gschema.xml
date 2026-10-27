@@ -7,9 +7,9 @@
       <description>Inner and outer padding between windows and screen edges in pixels.</description>
     </key>
     <key name="unfocused-opacity" type="u">
-      <default>204</default>
+      <default>235</default>
       <summary>Unfocused window opacity (0-255)</summary>
-      <description>Opacity level for unfocused tiling windows. 204 corresponds to 80%.</description>
+      <description>Opacity level for unfocused tiling windows. 235 corresponds to 92%.</description>
     </key>
     <key name="tiling-enabled" type="b">
       <default>true</default>

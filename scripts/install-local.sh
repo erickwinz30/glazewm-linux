@@ -7,15 +7,16 @@ DEST="${HOME}/.local/share/gnome-shell/extensions/${UUID}"
 echo "Installing GlazeWM extension to ${DEST}..."
 mkdir -p "${DEST}"
 cp -r extension/* "${DEST}/"
+echo "Registering extension in GSettings enabled-extensions..."
+CURRENT_EXTS=$(gsettings get org.gnome.shell enabled-extensions)
+if [[ "$CURRENT_EXTS" != *"$UUID"* ]]; then
+    # Insert UUID into GSettings array
+    UPDATED_EXTS=$(echo "$CURRENT_EXTS" | sed "s/]$/, '$UUID']/")
+    gsettings set org.gnome.shell enabled-extensions "$UPDATED_EXTS" || true
+fi
 
-echo "Compiling GSettings schemas..."
-glib-compile-schemas "${DEST}/schemas/"
-
-echo "Enabling extension via gnome-extensions CLI if available..."
 if command -v gnome-extensions >/dev/null 2>&1; then
-    gnome-extensions enable "${UUID}" || true
-    echo "Extension state:"
-    gnome-extensions info "${UUID}" || true
+    gnome-extensions enable "${UUID}" 2>/dev/null || true
 fi
 
 echo "GlazeWM extension installed successfully."

@@ -7,7 +7,7 @@
 import { Extension } from "resource:///org/gnome/shell/extensions/extension.js";
 import * as Main from "resource:///org/gnome/shell/ui/main.js";
 import Meta from "gi://Meta";
-
+import Shell from "gi://Shell";
 import {
   Tree,
   NODE_TYPES,
@@ -63,6 +63,11 @@ export default class GlazeWMExtension extends Extension {
       this._onWindowCreated(metaWindow);
     });
 
+    this._connectSignal(display, "window-entered-monitor", (_, monitorIndex, metaWindow) => {
+      if (!metaWindow || !isWindowTileable(metaWindow)) return;
+      this._rebuildTree();
+      this._tileAll();
+    });
     const wsManager = display.get_workspace_manager();
     if (wsManager) {
       this._activeWorkspaceIndex = wsManager.get_active_workspace_index();
@@ -153,18 +158,34 @@ export default class GlazeWMExtension extends Extension {
   _ensureWorkspaces() {
     if (!this._tree) return;
     const numWorkspaces = 9;
+    const numMonitors = global.display?.get_n_monitors?.() ?? (Main.layoutManager?.monitors?.length || 1);
+
     for (let i = 0; i < numWorkspaces; i++) {
       const wsId = `ws-${i}`;
       let wsNode = this._tree.findNode(
         (n) => n.type === NODE_TYPES.WORKSPACE && n.id === wsId
       );
       if (!wsNode) {
-        this._tree.createNode(
+        wsNode = this._tree.createNode(
           this._tree.root,
           NODE_TYPES.WORKSPACE,
           wsId,
           LAYOUT_TYPES.HSPLIT
         );
+      }
+      for (let m = 0; m < numMonitors; m++) {
+        const monId = `mon-${m}`;
+        let monNode = wsNode.children.find(
+          (c) => c.type === NODE_TYPES.MONITOR && c.id === monId
+        );
+        if (!monNode) {
+          this._tree.createNode(
+            wsNode,
+            NODE_TYPES.MONITOR,
+            monId,
+            LAYOUT_TYPES.HSPLIT
+          );
+        }
       }
     }
   }
@@ -177,6 +198,24 @@ export default class GlazeWMExtension extends Extension {
     );
   }
 
+  _getMonitorNode(workspaceIndex, monitorIndex) {
+    this._ensureWorkspaces();
+    const wsNode = this._getWorkspaceNode(workspaceIndex);
+    if (!wsNode) return null;
+    const monId = `mon-${monitorIndex}`;
+    let monNode = wsNode.children.find(
+      (c) => c.type === NODE_TYPES.MONITOR && c.id === monId
+    );
+    if (!monNode) {
+      monNode = this._tree.createNode(
+        wsNode,
+        NODE_TYPES.MONITOR,
+        monId,
+        LAYOUT_TYPES.HSPLIT
+      );
+    }
+    return monNode;
+  }
   _getAllMetaWindows() {
     if (typeof global.get_window_actors !== "function") return [];
     return global
@@ -198,14 +237,14 @@ export default class GlazeWMExtension extends Extension {
     if (this._floatingWindowIds.has(winId)) return;
 
     const wsIndex = resolveWorkspaceIndex(metaWindow, global.display);
-    const wsNode = this._getWorkspaceNode(wsIndex);
-    if (!wsNode) return;
+    const monIndex = resolveMonitorForWindow(metaWindow, global.display);
+    const monNode = this._getMonitorNode(wsIndex, monIndex);
+    if (!monNode) return;
 
     if (!this._tree.findNodeByWindowId(winId)) {
-      const node = this._tree.insertWindow(wsNode, winId);
+      const node = this._tree.insertWindow(monNode, winId);
       node.window = metaWindow;
     }
-
     if (this._isTilingEnabled()) {
       this._tileAll();
     }
@@ -235,17 +274,22 @@ export default class GlazeWMExtension extends Extension {
       if (this._floatingWindowIds.has(winId)) continue;
 
       const wsIndex = resolveWorkspaceIndex(mw, global.display);
-      const wsNode = this._getWorkspaceNode(wsIndex);
-      if (!wsNode) continue;
+      const monIndex = resolveMonitorForWindow(mw, global.display);
+      const monNode = this._getMonitorNode(wsIndex, monIndex);
+      if (!monNode) continue;
 
       let winNode = this._tree.findNodeByWindowId(winId);
       if (!winNode) {
-        winNode = this._tree.insertWindow(wsNode, winId);
+        winNode = this._tree.insertWindow(monNode, winId);
         winNode.window = mw;
       } else {
         winNode.window = mw;
+        if (winNode.parent !== monNode && !monNode.children.includes(winNode)) {
+          this._tree.removeNode(winNode);
+          winNode = this._tree.insertWindow(monNode, winId);
+          winNode.window = mw;
+        }
       }
-    }
   }
 
   _getWorkArea(wsIndex, monitorIndex) {
@@ -277,22 +321,25 @@ export default class GlazeWMExtension extends Extension {
     const gapSize = this._getGapSize();
     const wsManager = global.display?.get_workspace_manager();
     const activeWsIndex = wsManager ? wsManager.get_active_workspace_index() : 0;
-    const wsNode = this._getWorkspaceNode(activeWsIndex);
-    if (!wsNode) return;
+    const numMonitors = global.display?.get_n_monitors?.() ?? (Main.layoutManager?.monitors?.length || 1);
 
-    const monitorIndex = global.display?.get_current_monitor?.() ?? 0;
-    const workArea = this._getWorkArea(activeWsIndex, monitorIndex);
-    const rects = computeLayout(wsNode, workArea, gapSize);
+    for (let m = 0; m < numMonitors; m++) {
+      const monNode = this._getMonitorNode(activeWsIndex, m);
+      if (!monNode || monNode.children.length === 0) continue;
 
-    for (const [winId, rect] of Object.entries(rects)) {
-      const node = this._tree.findNodeByWindowId(winId);
-      const mw = node?.window;
-      if (mw && !mw.is_fullscreen?.()) {
-        try {
-          mw.unmaximize(Meta.MaximizeFlags.BOTH);
-          mw.move_resize_frame(true, rect.x, rect.y, rect.width, rect.height);
-        } catch (err) {
-          // Window may have closed or changed during layout
+      const workArea = this._getWorkArea(activeWsIndex, m);
+      const rects = computeLayout(monNode, workArea, gapSize);
+
+      for (const [winId, rect] of Object.entries(rects)) {
+        const node = this._tree.findNodeByWindowId(winId);
+        const mw = node?.window;
+        if (mw && !mw.is_fullscreen?.()) {
+          try {
+            mw.unmaximize(Meta.MaximizeFlags.BOTH);
+            mw.move_resize_frame(true, rect.x, rect.y, rect.width, rect.height);
+          } catch (err) {
+            // Window may have closed or changed during layout
+          }
         }
       }
     }
@@ -481,9 +528,10 @@ export default class GlazeWMExtension extends Extension {
         this._tree.removeNode(oldNode);
       }
 
-      const targetWsNode = this._getWorkspaceNode(targetWsIndex);
-      if (targetWsNode) {
-        const newNode = this._tree.insertWindow(targetWsNode, winId);
+      const monIndex = resolveMonitorForWindow(mw, global.display);
+      const monNode = this._getMonitorNode(targetWsIndex, monIndex);
+      if (monNode) {
+        const newNode = this._tree.insertWindow(monNode, winId);
         newNode.window = mw;
       }
 
@@ -494,8 +542,8 @@ export default class GlazeWMExtension extends Extension {
 }
 
 function ShellModeSafe() {
-  if (typeof Shell !== "undefined" && Shell.ActionMode) {
+  if (typeof Shell !== "undefined" && Shell?.ActionMode) {
     return Shell.ActionMode.NORMAL | Shell.ActionMode.OVERVIEW;
   }
-  return 0;
+  return 3;
 }

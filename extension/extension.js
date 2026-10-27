@@ -100,6 +100,13 @@ export default class GlazeWMExtension extends Extension {
           this._activeWorkspaceIndex = current;
         }
         this._rebuildTree();
+        const monNode = this._getMonitorNode(current, 0);
+        if (monNode && monNode.children.length > 0) {
+          const firstWin = monNode.children[0]?.window;
+          if (firstWin && typeof firstWin.activate === "function") {
+            firstWin.activate(global.get_current_time());
+          }
+        }
         this._queueTileAll();
         this._updateOpacity();
       });
@@ -315,8 +322,10 @@ export default class GlazeWMExtension extends Extension {
       if (targetWs !== activeWs) {
         this._tileWorkspace(targetWs);
       }
-      this._updateOpacity();
     });
+
+    const winId = String(metaWindow.get_id());
+    if (this._floatingWindowIds.has(winId)) return;
 
     const wsIndex = resolveWorkspaceIndex(metaWindow, global.display);
     const monIndex = resolveMonitorForWindow(metaWindow, global.display);
@@ -597,6 +606,17 @@ export default class GlazeWMExtension extends Extension {
     } else {
       this._floatingWindowIds.add(winId);
       this._removeWindow(mw);
+      try {
+        const monIdx = resolveMonitorForWindow(mw, global.display);
+        const wsIdx = resolveWorkspaceIndex(mw, global.display);
+        const workArea = this._getWorkArea(wsIdx, monIdx);
+        const floatWidth = Math.min(1100, Math.round(workArea.width * 0.65));
+        const floatHeight = Math.min(750, Math.round(workArea.height * 0.75));
+        const floatX = workArea.x + Math.round((workArea.width - floatWidth) / 2);
+        const floatY = workArea.y + Math.round((workArea.height - floatHeight) / 2);
+        mw.unmaximize();
+        mw.move_resize_frame(true, floatX, floatY, floatWidth, floatHeight);
+      } catch (err) {}
     }
     this._updateOpacity();
   }
@@ -612,7 +632,6 @@ export default class GlazeWMExtension extends Extension {
         : LAYOUT_TYPES.HSPLIT;
     this._queueTileAll();
   }
-
   _toggleTiling() {
     if (!this._settings) return;
     const current = this._settings.get_boolean("tiling-enabled");
@@ -627,6 +646,8 @@ export default class GlazeWMExtension extends Extension {
     } else if (typeof mw.make_fullscreen === "function") {
       mw.make_fullscreen();
     }
+    this._queueTileAll();
+    this._updateOpacity();
   }
 
   _toggleMinimizeFocused() {

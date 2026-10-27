@@ -404,7 +404,7 @@ export default class GlazeWMExtension extends Extension {
             actor.remove_all_transitions();
           }
           if (typeof mw.move_resize_frame === "function") {
-            mw.move_resize_frame(false, rect.x, rect.y, rect.width, rect.height);
+            mw.move_resize_frame(true, rect.x, rect.y, rect.width, rect.height);
           }
         } catch (err) {
           // Guard against any transient Mutter window state changes

@@ -73,7 +73,64 @@ export class Tree {
     return node;
   }
 
-  insertWindow(parent, windowId, position = "after", refNode = null) {
+  insertWindow(parent, windowId, position = "after", refNode = null, splitOrientation = null) {
+    if (refNode && refNode.type === NODE_TYPES.WINDOW && refNode.parent) {
+      const currentParent = refNode.parent;
+
+      // Determine desired split layout
+      let desiredLayout = splitOrientation;
+      if (!desiredLayout) {
+        if (refNode.window && typeof refNode.window.get_frame_rect === "function") {
+          const rect = refNode.window.get_frame_rect();
+          desiredLayout = rect.width >= rect.height * 1.1 ? LAYOUT_TYPES.HSPLIT : LAYOUT_TYPES.VSPLIT;
+        } else {
+          desiredLayout = currentParent.layout === LAYOUT_TYPES.HSPLIT ? LAYOUT_TYPES.VSPLIT : LAYOUT_TYPES.HSPLIT;
+        }
+      }
+
+      // If parent only has 1 child, we can just set its layout and insert
+      if (currentParent.children.length <= 1) {
+        currentParent.layout = desiredLayout;
+        const node = new Node(currentParent, NODE_TYPES.WINDOW, windowId);
+        const refIdx = currentParent.children.indexOf(refNode);
+        const insertIdx = position === "before" ? refIdx : refIdx + 1;
+        currentParent.addChild(node, insertIdx);
+        this._normalizePercents(currentParent);
+        return node;
+      }
+
+      // If parent already has matching layout and is a CON, append as sibling
+      if (currentParent.layout === desiredLayout && currentParent.type === NODE_TYPES.CON) {
+        const node = new Node(currentParent, NODE_TYPES.WINDOW, windowId);
+        const refIdx = currentParent.children.indexOf(refNode);
+        const insertIdx = position === "before" ? refIdx : refIdx + 1;
+        currentParent.addChild(node, insertIdx);
+        this._normalizePercents(currentParent);
+        return node;
+      }
+
+      // Otherwise, create a BSP split container (CON) to split refNode
+      const conNode = new Node(currentParent, NODE_TYPES.CON, `con-${Date.now()}-${Math.floor(Math.random() * 1000)}`, desiredLayout);
+      conNode.percent = refNode.percent;
+
+      const refIdx = currentParent.children.indexOf(refNode);
+      currentParent.children[refIdx] = conNode;
+
+      refNode.parent = conNode;
+      refNode.percent = 0.5;
+      conNode.children = [refNode];
+
+      const newNode = new Node(conNode, NODE_TYPES.WINDOW, windowId);
+      newNode.percent = 0.5;
+      if (position === "before") {
+        conNode.children.unshift(newNode);
+      } else {
+        conNode.children.push(newNode);
+      }
+
+      return newNode;
+    }
+
     const node = new Node(parent, NODE_TYPES.WINDOW, windowId);
     let insertIdx = -1;
     if (refNode && parent.children.includes(refNode)) {
@@ -94,8 +151,21 @@ export class Tree {
       this._normalizePercents(parent);
     }
 
-    // Collapse empty CON containers if not ROOT or WORKSPACE
+    // Collapse CON container with only 1 child by lifting it to grandparent
     if (
+      parent.type === NODE_TYPES.CON &&
+      parent.children.length === 1 &&
+      parent.parent
+    ) {
+      const soleChild = parent.children[0];
+      const grandparent = parent.parent;
+      const parentIdx = grandparent.children.indexOf(parent);
+      if (parentIdx !== -1) {
+        soleChild.percent = parent.percent;
+        soleChild.parent = grandparent;
+        grandparent.children[parentIdx] = soleChild;
+      }
+    } else if (
       parent.type === NODE_TYPES.CON &&
       parent.children.length === 0 &&
       parent.parent

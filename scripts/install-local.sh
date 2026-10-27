@@ -10,6 +10,8 @@ cp -r extension/* "${DEST}/"
 
 echo "Compiling GSettings schemas..."
 glib-compile-schemas "${DEST}/schemas/"
+echo "Ensuring user extensions master switch is enabled..."
+gsettings set org.gnome.shell disable-user-extensions false || true
 echo "Registering extension in GSettings enabled-extensions..."
 CURRENT_EXTS=$(gsettings get org.gnome.shell enabled-extensions)
 if [[ "$CURRENT_EXTS" != *"$UUID"* ]]; then

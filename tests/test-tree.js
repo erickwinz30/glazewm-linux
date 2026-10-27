@@ -153,3 +153,39 @@ test("Multi-monitor tree allocation and window re-parenting", () => {
   assert.strictEqual(winBNew.parent, mon0);
   assert.strictEqual(Math.round((winA.percent + winBNew.percent) * 100) / 100, 1.0);
 });
+
+test("Binary Space Partitioning auto-split and collapse", () => {
+  const tree = new Tree();
+  const ws = tree.createNode(tree.root, NODE_TYPES.WORKSPACE, "ws-0");
+  const mon = tree.createNode(ws, NODE_TYPES.MONITOR, "mon-0", LAYOUT_TYPES.HSPLIT);
+
+  // 1st window: full monitor
+  const win1 = tree.insertWindow(mon, "win1");
+  assert.strictEqual(mon.children.length, 1);
+  assert.strictEqual(win1.percent, 1.0);
+
+  // 2nd window: splits horizontally (HSPLIT)
+  const win2 = tree.insertWindow(mon, "win2", "after", win1, LAYOUT_TYPES.HSPLIT);
+  assert.strictEqual(mon.children.length, 2);
+  assert.strictEqual(win1.percent, 0.5);
+  assert.strictEqual(win2.percent, 0.5);
+
+  // 3rd window: splits win2 vertically (VSPLIT CON)
+  const win3 = tree.insertWindow(mon, "win3", "after", win2, LAYOUT_TYPES.VSPLIT);
+  assert.strictEqual(mon.children.length, 2);
+  const con = mon.children[1];
+  assert.strictEqual(con.type, NODE_TYPES.CON);
+  assert.strictEqual(con.layout, LAYOUT_TYPES.VSPLIT);
+  assert.strictEqual(con.children.length, 2);
+  assert.strictEqual(con.children[0], win2);
+  assert.strictEqual(con.children[1], win3);
+  assert.strictEqual(win2.parent, con);
+  assert.strictEqual(win3.parent, con);
+
+  // Remove win3: CON collapses, lifting win2 back into mon
+  tree.removeNode(win3);
+  assert.strictEqual(mon.children.length, 2);
+  assert.strictEqual(mon.children[0], win1);
+  assert.strictEqual(mon.children[1], win2);
+  assert.strictEqual(win2.parent, mon);
+});

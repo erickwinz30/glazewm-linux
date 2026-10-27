@@ -9,4 +9,5 @@ test("extension.js exports default Extension subclass", () => {
   assert.ok(content.includes("disable()"));
   assert.ok(content.includes("monitors-changed"));
   assert.ok(content.includes("notify::focus-window"));
+  assert.ok(content.includes("this._signals = []"));
 });

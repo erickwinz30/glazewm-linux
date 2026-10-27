@@ -31,6 +31,7 @@ import { KeybindingManager } from "./src/keybindings.js";
 export default class GlazeWMExtension extends Extension {
   enable() {
     this._settings = this.getSettings("org.gnome.shell.extensions.glazewm");
+    this._signals = [];
     this._floatingWindowIds = new Set();
     this._tileIdleId = 0;
     this._lastFocusedNode = null;

@@ -53,7 +53,7 @@ export default class GlazeWMExtension extends Extension {
     // Connect GNOME Shell Display & Layout signals
     this._connectSignal(Main.layoutManager, "monitors-changed", () => {
       this._rebuildTree();
-      this._tileAll();
+      this._queueTileAll();
     });
     const display = global.display;
     this._connectSignal(display, "notify::focus-window", () => {
@@ -71,7 +71,7 @@ export default class GlazeWMExtension extends Extension {
     this._connectSignal(display, "window-entered-monitor", (_, monitorIndex, metaWindow) => {
       if (!metaWindow || !isWindowTileable(metaWindow)) return;
       this._rebuildTree();
-      this._tileAll();
+      this._queueTileAll();
     });
     const wsManager = display.get_workspace_manager();
     if (wsManager) {
@@ -84,7 +84,7 @@ export default class GlazeWMExtension extends Extension {
           this._previousWorkspaceIndex = this._activeWorkspaceIndex;
           this._activeWorkspaceIndex = current;
         }
-        this._tileAll();
+        this._queueTileAll();
         this._updateOpacity();
       });
     }
@@ -99,17 +99,17 @@ export default class GlazeWMExtension extends Extension {
     }
 
     // Connect settings change signals
-    this._connectSignal(this._settings, "changed::gap-size", () => this._tileAll());
+    this._connectSignal(this._settings, "changed::gap-size", () => this._queueTileAll());
     this._connectSignal(this._settings, "changed::unfocused-opacity", () => this._updateOpacity());
     this._connectSignal(this._settings, "changed::tiling-enabled", () => {
       if (this._isTilingEnabled()) {
-        this._tileAll();
+        this._queueTileAll();
       }
     });
 
     // Initial tiling and opacity pass
     this._rebuildTree();
-    this._tileAll();
+    this._queueTileAll();
     this._updateOpacity();
   }
 
@@ -377,20 +377,37 @@ export default class GlazeWMExtension extends Extension {
       for (const [winId, rect] of Object.entries(rects)) {
         const node = this._tree.findNodeByWindowId(winId);
         const mw = node?.window;
-        if (mw && !mw.is_fullscreen?.()) {
-          try {
+        if (!mw) continue;
+
+        // Skip windows that are dead, hidden/minimized, or fullscreen
+        if (typeof mw.is_alive === "function" && !mw.is_alive()) continue;
+        if (typeof mw.is_hidden === "function" && mw.is_hidden()) continue;
+        if (typeof mw.is_fullscreen === "function" && mw.is_fullscreen()) continue;
+
+        // Window MUST have a live compositor actor before moving on Wayland
+        const actor = typeof mw.get_compositor_private === "function"
+          ? mw.get_compositor_private()
+          : null;
+        if (!actor) continue;
+
+        // Window MUST have valid frame geometry
+        if (typeof mw.get_frame_rect === "function") {
+          const frameRect = mw.get_frame_rect();
+          if (!frameRect || frameRect.width <= 0 || frameRect.height <= 0) continue;
+        }
+
+        try {
+          if (typeof mw.unmaximize === "function") {
             mw.unmaximize();
-            const actor = mw.get_compositor_private?.();
-            if (actor && typeof actor.remove_all_transitions === "function") {
-              actor.remove_all_transitions();
-            }
-            if (typeof mw.move_frame === "function") {
-              mw.move_frame(true, rect.x, rect.y);
-            }
-            mw.move_resize_frame(true, rect.x, rect.y, rect.width, rect.height);
-          } catch (err) {
-            // Window may have closed or changed during layout
           }
+          if (actor && typeof actor.remove_all_transitions === "function") {
+            actor.remove_all_transitions();
+          }
+          if (typeof mw.move_resize_frame === "function") {
+            mw.move_resize_frame(false, rect.x, rect.y, rect.width, rect.height);
+          }
+        } catch (err) {
+          // Guard against any transient Mutter window state changes
         }
       }
     }
@@ -481,7 +498,7 @@ export default class GlazeWMExtension extends Extension {
     if (targetIdx >= 0 && targetIdx < siblings.length) {
       const target = siblings[targetIdx];
       this._tree.swapNodes(node, target);
-      this._tileAll();
+      this._queueTileAll();
     }
   }
 
@@ -492,7 +509,7 @@ export default class GlazeWMExtension extends Extension {
     const target = findContainerToResize(node, isWidth);
     if (target) {
       resizeTilingNode(target, delta, 0.05);
-      this._tileAll();
+      this._queueTileAll();
     }
   }
 
@@ -520,7 +537,7 @@ export default class GlazeWMExtension extends Extension {
       parent.layout === LAYOUT_TYPES.HSPLIT
         ? LAYOUT_TYPES.VSPLIT
         : LAYOUT_TYPES.HSPLIT;
-    this._tileAll();
+    this._queueTileAll();
   }
 
   _toggleTiling() {
@@ -585,8 +602,7 @@ export default class GlazeWMExtension extends Extension {
         const newNode = this._tree.insertWindow(monNode, winId);
         newNode.window = mw;
       }
-
-      this._tileAll();
+      this._queueTileAll();
       this._updateOpacity();
     }
   }

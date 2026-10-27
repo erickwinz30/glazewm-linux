@@ -47,3 +47,27 @@ test("KeybindingManager registers and unregisters all bindings", () => {
   manager.disable();
   assert.strictEqual(removed.length, registered.length);
 });
+
+test("KeybindingManager catches handler exceptions without crashing compositor", () => {
+  let registeredHandler = null;
+  const mockWm = {
+    addKeybinding: (name, settings, flags, modes, handler) => {
+      if (name === "focus-left") registeredHandler = handler;
+    },
+    removeKeybinding: () => {},
+  };
+
+  const manager = new KeybindingManager({
+    settings: {},
+    wm: mockWm,
+    handlers: {
+      "focus-left": () => {
+        throw new Error("Simulated keybinding handler error");
+      },
+    },
+  });
+
+  manager.enable();
+  assert.ok(registeredHandler);
+  assert.doesNotThrow(() => registeredHandler());
+});

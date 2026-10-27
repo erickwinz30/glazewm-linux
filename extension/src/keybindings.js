@@ -85,12 +85,16 @@ export class KeybindingManager {
 
     for (const binding of DEFAULT_KEYBINDINGS) {
       const handler = () => {
-        const fn =
-          this._handlers[binding.action] ||
-          this._handlers[binding.schemaKey] ||
-          this._handlers.default;
-        if (typeof fn === "function") {
-          fn(binding.action);
+        try {
+          const fn =
+            this._handlers[binding.action] ||
+            this._handlers[binding.schemaKey] ||
+            this._handlers.default;
+          if (typeof fn === "function") {
+            fn(binding.action);
+          }
+        } catch (err) {
+          // Protect GNOME Shell from any handler exceptions
         }
       };
 

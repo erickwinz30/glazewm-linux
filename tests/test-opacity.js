@@ -47,3 +47,12 @@ test("resetWindowOpacity restores actor and child surfaces to 255", () => {
   assert.strictEqual(actor.opacity, 255);
   assert.strictEqual(child.opacity, 255);
 });
+
+test("applyWindowOpacity safely handles actor exceptions without crashing", () => {
+  const brokenMetaWindow = {
+    get_compositor_private: () => {
+      throw new Error("Actor already disposed");
+    },
+  };
+  assert.doesNotThrow(() => applyWindowOpacity(brokenMetaWindow, 204));
+});

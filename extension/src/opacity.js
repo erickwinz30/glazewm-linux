@@ -61,11 +61,18 @@ export function updateWindowOpacity(windows = [], focusMetaWindow = null, option
 
   for (const mw of windows) {
     if (!mw) continue;
+    if (typeof mw.is_alive === "function" && !mw.is_alive()) continue;
 
-    const isFocused =
-      mw === focusMetaWindow ||
-      (typeof mw.appears_focused === "function" ? mw.appears_focused() : !!mw.appears_focused);
-
+    let isFocused = mw === focusMetaWindow;
+    if (!isFocused && typeof mw.appears_focused === "function") {
+      try {
+        isFocused = mw.appears_focused();
+      } catch (err) {
+        isFocused = false;
+      }
+    } else if (!isFocused) {
+      isFocused = Boolean(mw.appears_focused);
+    }
     const isFloat =
       floatingSet.has(mw) ||
       (typeof mw.is_floating === "function" ? mw.is_floating() : false);

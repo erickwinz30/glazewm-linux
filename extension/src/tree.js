@@ -130,6 +130,9 @@ export class Tree {
     if (idxA === -1 || idxB === -1) return false;
 
     if (parentA === parentB) {
+      const tempPercent = nodeA.percent;
+      nodeA.percent = nodeB.percent;
+      nodeB.percent = tempPercent;
       parentA.children[idxA] = nodeB;
       parentA.children[idxB] = nodeA;
     } else {

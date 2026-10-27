@@ -118,11 +118,13 @@ test("resizeTilingNode distributes delta across multiple siblings proportionally
   assert.ok(win3.percent < 0.4);
 });
 
-test("swapNodes swaps positions of two nodes in tree", () => {
+test("swapNodes swaps positions of two nodes in tree and preserves slot percents", () => {
   const tree = new Tree();
   const parent = tree.createNode(null, NODE_TYPES.CON, "parent", LAYOUT_TYPES.HSPLIT);
   const win1 = tree.createNode(parent, NODE_TYPES.WINDOW, "win1");
   const win2 = tree.createNode(parent, NODE_TYPES.WINDOW, "win2");
+  win1.percent = 0.7;
+  win2.percent = 0.3;
 
   assert.strictEqual(parent.children[0], win1);
   assert.strictEqual(parent.children[1], win2);
@@ -131,6 +133,8 @@ test("swapNodes swaps positions of two nodes in tree", () => {
 
   assert.strictEqual(parent.children[0], win2);
   assert.strictEqual(parent.children[1], win1);
+  assert.strictEqual(win2.percent, 0.7);
+  assert.strictEqual(win1.percent, 0.3);
 });
 
 test("Multi-monitor tree allocation and window re-parenting", () => {

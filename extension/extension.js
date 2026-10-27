@@ -25,6 +25,7 @@ import {
 } from "./src/tiler.js";
 import {
   updateWindowOpacity,
+  resetWindowOpacity,
 } from "./src/opacity.js";
 import { KeybindingManager } from "./src/keybindings.js";
 
@@ -263,6 +264,7 @@ export default class GlazeWMExtension extends Extension {
           if (wsWindows) {
             for (const w of wsWindows) {
               if (w && !list.includes(w)) {
+                if (typeof w.is_alive === "function" && !w.is_alive()) continue;
                 list.push(w);
               }
             }
@@ -278,7 +280,7 @@ export default class GlazeWMExtension extends Extension {
     return global
       .get_window_actors()
       .map((actor) => actor.meta_window)
-      .filter((mw) => Boolean(mw));
+      .filter((mw) => Boolean(mw) && (typeof mw.is_alive !== "function" || mw.is_alive()));
   }
   _onWindowCreated(metaWindow) {
     if (!metaWindow || !isWindowTileable(metaWindow)) return;
@@ -287,6 +289,8 @@ export default class GlazeWMExtension extends Extension {
     let sizeChangedId = 0;
     let wsChangedId = 0;
     let titleNotifyId = 0;
+    let aboveNotifyId = 0;
+    let onAllWsNotifyId = 0;
 
     const unmanagedId = metaWindow.connect("unmanaged", () => {
       metaWindow.disconnect(unmanagedId);
@@ -302,21 +306,41 @@ export default class GlazeWMExtension extends Extension {
         metaWindow.disconnect(titleNotifyId);
         titleNotifyId = 0;
       }
+      if (aboveNotifyId) {
+        metaWindow.disconnect(aboveNotifyId);
+        aboveNotifyId = 0;
+      }
+      if (onAllWsNotifyId) {
+        metaWindow.disconnect(onAllWsNotifyId);
+        onAllWsNotifyId = 0;
+      }
       this._removeWindow(metaWindow);
     });
 
-    // Chrome/Firefox sets PiP title ~50ms after creation; remove from tiling on title update
-    titleNotifyId = metaWindow.connect("notify::title", () => {
+    const checkAndHandlePip = () => {
       if (isPictureInPictureWindow(metaWindow)) {
         if (titleNotifyId) {
           metaWindow.disconnect(titleNotifyId);
           titleNotifyId = 0;
         }
+        if (aboveNotifyId) {
+          metaWindow.disconnect(aboveNotifyId);
+          aboveNotifyId = 0;
+        }
+        if (onAllWsNotifyId) {
+          metaWindow.disconnect(onAllWsNotifyId);
+          onAllWsNotifyId = 0;
+        }
+        this._floatingWindowIds.add(String(metaWindow.get_id()));
         this._removeWindow(metaWindow);
         this._queueTileAll();
       }
-    });
+    };
 
+    // Chrome/Firefox sets PiP title/above state asynchronously after creation
+    titleNotifyId = metaWindow.connect("notify::title", checkAndHandlePip);
+    aboveNotifyId = metaWindow.connect("notify::above", checkAndHandlePip);
+    onAllWsNotifyId = metaWindow.connect("notify::on-all-workspaces", checkAndHandlePip);
     // Connect size-changed once to tile as soon as client buffer geometry is ready
     sizeChangedId = metaWindow.connect("size-changed", () => {
       if (typeof metaWindow.get_frame_rect === "function") {

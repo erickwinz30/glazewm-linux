@@ -61,13 +61,19 @@ export default class GlazeWMExtension extends Extension {
       if (focused) {
         this._lastFocusedNode = focused;
       }
+      this._queueTileAll();
       this._updateOpacity();
     });
+
+    if (global.window_manager) {
+      this._connectSignal(global.window_manager, "map", () => {
+        this._queueTileAll();
+      });
+    }
 
     this._connectSignal(display, "window-created", (_, metaWindow) => {
       this._onWindowCreated(metaWindow);
     });
-
     this._connectSignal(display, "window-entered-monitor", (_, monitorIndex, metaWindow) => {
       if (!metaWindow || !isWindowTileable(metaWindow)) return;
       this._rebuildTree();
@@ -243,10 +249,14 @@ export default class GlazeWMExtension extends Extension {
   _onWindowCreated(metaWindow) {
     if (!metaWindow || !isWindowTileable(metaWindow)) return;
 
-    // Connect unmanaged / destroyed signal to remove from tree
+    // Connect unmanaged signal to remove from tree
     const unmanagedId = metaWindow.connect("unmanaged", () => {
       metaWindow.disconnect(unmanagedId);
       this._removeWindow(metaWindow);
+    });
+    // Connect size-changed so that as soon as the client maps its buffer, it tiles
+    const sizeChangedId = metaWindow.connect("size-changed", () => {
+      this._queueTileAll();
     });
 
     const winId = String(metaWindow.get_id());
@@ -259,7 +269,7 @@ export default class GlazeWMExtension extends Extension {
 
     if (!this._tree.findNodeByWindowId(winId)) {
       const refNode =
-        this._lastFocusedNode && this._lastFocusedNode.parent === monNode
+        this._lastFocusedNode && monNode.contains(this._lastFocusedNode)
           ? this._lastFocusedNode
           : monNode.children.length > 0
           ? monNode.children[monNode.children.length - 1]
@@ -312,11 +322,15 @@ export default class GlazeWMExtension extends Extension {
 
       let winNode = this._tree.findNodeByWindowId(winId);
       if (!winNode) {
-        winNode = this._tree.insertWindow(monNode, winId);
+        const refNode =
+          this._lastFocusedNode && monNode.contains(this._lastFocusedNode)
+            ? this._lastFocusedNode
+            : null;
+        winNode = this._tree.insertWindow(monNode, winId, "after", refNode);
         winNode.window = mw;
       } else {
         winNode.window = mw;
-        if (winNode.parent !== monNode && !monNode.children.includes(winNode)) {
+        if (!monNode.contains(winNode)) {
           this._tree.removeNode(winNode);
           winNode = this._tree.insertWindow(monNode, winId);
           winNode.window = mw;

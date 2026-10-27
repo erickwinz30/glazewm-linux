@@ -55,6 +55,15 @@ export class Node {
   isTiling() {
     return this.type === NODE_TYPES.WINDOW || this.type === NODE_TYPES.CON;
   }
+
+  contains(node) {
+    let curr = node;
+    while (curr) {
+      if (curr === this) return true;
+      curr = curr.parent;
+    }
+    return false;
+  }
 }
 
 export class Tree {

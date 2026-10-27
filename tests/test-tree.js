@@ -172,25 +172,28 @@ test("Continuous rightward vertical-column tiling (1 -> 2 -> 3 -> 4 windows)", (
   assert.strictEqual(mon.children[1], win2);
   assert.strictEqual(win1.percent, 0.5);
   assert.strictEqual(win2.percent, 0.5);
-
-  // 3rd window: tiles to the right
+  // 3rd window: tiles to the right with equal 33.3% shares
   const win3 = tree.insertWindow(mon, "win3", "after", win2);
   assert.strictEqual(mon.children.length, 3);
   assert.strictEqual(mon.children[0], win1);
   assert.strictEqual(mon.children[1], win2);
   assert.strictEqual(mon.children[2], win3);
+  assert.strictEqual(Math.round(win1.percent * 100) / 100, 0.33);
+  assert.strictEqual(Math.round(win2.percent * 100) / 100, 0.33);
+  assert.strictEqual(Math.round(win3.percent * 100) / 100, 0.33);
   assert.strictEqual(Math.round((win1.percent + win2.percent + win3.percent) * 100) / 100, 1.0);
 
-  // 4th window: tiles to the right
+  // 4th window: tiles to the right with equal 25% shares
   const win4 = tree.insertWindow(mon, "win4", "after", win3);
   assert.strictEqual(mon.children.length, 4);
   assert.strictEqual(mon.children[0], win1);
   assert.strictEqual(mon.children[1], win2);
   assert.strictEqual(mon.children[2], win3);
   assert.strictEqual(mon.children[3], win4);
-  assert.strictEqual(Math.round((win1.percent + win2.percent + win3.percent + win4.percent) * 100) / 100, 1.0);
-
-  // Closing win3: remaining windows fill full width
+  assert.strictEqual(win1.percent, 0.25);
+  assert.strictEqual(win2.percent, 0.25);
+  assert.strictEqual(win3.percent, 0.25);
+  assert.strictEqual(win4.percent, 0.25);
   tree.removeNode(win3);
   assert.strictEqual(mon.children.length, 3);
   assert.strictEqual(Math.round((win1.percent + win2.percent + win4.percent) * 100) / 100, 1.0);

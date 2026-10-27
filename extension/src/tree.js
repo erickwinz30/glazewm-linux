@@ -89,7 +89,13 @@ export class Tree {
       insertIdx = position === "before" ? refIdx : refIdx + 1;
     }
     parent.addChild(node, insertIdx);
-    this._normalizePercents(parent);
+
+    const tilingChildren = parent.children.filter((c) => c.isTiling());
+    if (tilingChildren.length > 0) {
+      const share = 1.0 / tilingChildren.length;
+      tilingChildren.forEach((c) => (c.percent = share));
+    }
+
     return node;
   }
 

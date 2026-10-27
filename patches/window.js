@@ -185,10 +185,11 @@ export class WindowManager extends GObject.Object {
     const display = global.display;
     const shellWm = global.window_manager;
 
+    this._monitorsChangedId = Main.layoutManager.connect("monitors-changed", () => {
+      this.reloadTree("monitors-changed");
+    });
+
     this._displaySignals = [
-      display.connect("monitors-changed", () => {
-        this.reloadTree("monitors-changed");
-      }),
       display.connect("notify::focus-window", () => this.updateWindowOpacity()),
       display.connect("window-created", this.trackWindow.bind(this)),
       display.connect("grab-op-begin", this._handleGrabOpBegin.bind(this)),
@@ -1125,6 +1126,11 @@ export class WindowManager extends GObject.Object {
   }
 
   _removeSignals() {
+    if (this._monitorsChangedId) {
+      Main.layoutManager.disconnect(this._monitorsChangedId);
+      this._monitorsChangedId = 0;
+    }
+
     if (!this._signalsBound) return;
 
     if (this._displaySignals) {

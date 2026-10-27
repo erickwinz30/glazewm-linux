@@ -250,15 +250,29 @@ export default class GlazeWMExtension extends Extension {
     if (!metaWindow || !isWindowTileable(metaWindow)) return;
 
     // Connect unmanaged signal to remove from tree
+    let sizeChangedId = 0;
     const unmanagedId = metaWindow.connect("unmanaged", () => {
       metaWindow.disconnect(unmanagedId);
+      if (sizeChangedId) {
+        metaWindow.disconnect(sizeChangedId);
+        sizeChangedId = 0;
+      }
       this._removeWindow(metaWindow);
     });
-    // Connect size-changed so that as soon as the client maps its buffer, it tiles
-    const sizeChangedId = metaWindow.connect("size-changed", () => {
-      this._queueTileAll();
-    });
 
+    // Connect size-changed once to tile as soon as client buffer geometry is ready
+    sizeChangedId = metaWindow.connect("size-changed", () => {
+      if (typeof metaWindow.get_frame_rect === "function") {
+        const r = metaWindow.get_frame_rect();
+        if (r && r.width > 0 && r.height > 0) {
+          if (sizeChangedId) {
+            metaWindow.disconnect(sizeChangedId);
+            sizeChangedId = 0;
+          }
+          this._queueTileAll();
+        }
+      }
+    });
     const winId = String(metaWindow.get_id());
     if (this._floatingWindowIds.has(winId)) return;
 

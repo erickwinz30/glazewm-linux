@@ -102,7 +102,8 @@ export default class GlazeWMExtension extends Extension {
           this._activeWorkspaceIndex = current;
         }
         this._rebuildTree();
-        const monNode = this._getMonitorNode(current, 0);
+        const primaryMonIdx = global.display?.get_primary_monitor?.() ?? this._getMonitorIndices()[0] ?? 0;
+        const monNode = this._getMonitorNode(current, primaryMonIdx);
         if (monNode) {
           const wins = this._tree.getWindows(monNode);
           const firstWin = wins[0]?.window;
@@ -208,10 +209,18 @@ export default class GlazeWMExtension extends Extension {
     return 0;
   }
 
+  _getMonitorIndices() {
+    if (Main.layoutManager?.monitors?.length > 0) {
+      return Main.layoutManager.monitors.map((m) => m.index);
+    }
+    const n = global.display?.get_n_monitors?.() ?? 1;
+    return Array.from({ length: n }, (_, i) => i);
+  }
+
   _ensureWorkspaces() {
     if (!this._tree) return;
     const numWorkspaces = 9;
-    const numMonitors = global.display?.get_n_monitors?.() ?? (Main.layoutManager?.monitors?.length || 1);
+    const monitorIndices = this._getMonitorIndices();
 
     for (let i = 0; i < numWorkspaces; i++) {
       const wsId = `ws-${i}`;
@@ -226,7 +235,7 @@ export default class GlazeWMExtension extends Extension {
           LAYOUT_TYPES.HSPLIT
         );
       }
-      for (let m = 0; m < numMonitors; m++) {
+      for (const m of monitorIndices) {
         const monId = `mon-${m}`;
         let monNode = wsNode.children.find(
           (c) => c.type === NODE_TYPES.MONITOR && c.id === monId
@@ -445,7 +454,9 @@ export default class GlazeWMExtension extends Extension {
       if (wa && wa.width > 0 && wa.height > 0) return wa;
     }
 
-    const mon = Main.layoutManager?.monitors?.[monitorIndex];
+    const mon = Main.layoutManager?.monitors?.find((m) => m.index === monitorIndex) ||
+                Main.layoutManager?.monitors?.[monitorIndex] ||
+                Main.layoutManager?.primaryMonitor;
     if (mon) {
       return { x: mon.x, y: mon.y, width: mon.width, height: mon.height };
     }
@@ -468,9 +479,9 @@ export default class GlazeWMExtension extends Extension {
     if (!this._isTilingEnabled() || !this._tree) return;
 
     const gapSize = this._getGapSize();
-    const numMonitors = global.display?.get_n_monitors?.() ?? (Main.layoutManager?.monitors?.length || 1);
+    const monitorIndices = this._getMonitorIndices();
 
-    for (let m = 0; m < numMonitors; m++) {
+    for (const m of monitorIndices) {
       const monNode = this._getMonitorNode(wsIndex, m);
       if (!monNode || monNode.children.length === 0) continue;
 

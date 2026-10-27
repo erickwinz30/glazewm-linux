@@ -159,8 +159,6 @@ export function resolveWorkspaceIndex(metaWindow, display) {
 export function isPictureInPictureWindow(metaWindow) {
   if (!metaWindow) return false;
 
-  if (metaWindow._isPipAble === true) return true;
-
   const title = typeof metaWindow.get_title === "function"
     ? metaWindow.get_title()
     : metaWindow.title;
@@ -194,7 +192,14 @@ export function isPictureInPictureWindow(metaWindow) {
     : Boolean(metaWindow.on_all_workspaces);
 
   if (isAbove && isAllWorkspaces) {
-    return true;
+    if (typeof metaWindow.get_frame_rect === "function") {
+      const rect = metaWindow.get_frame_rect();
+      if (rect && rect.width > 0 && rect.width < 960 && rect.height > 0 && rect.height < 600) {
+        return true;
+      }
+    } else if (metaWindow._isPipAble === true) {
+      return true;
+    }
   }
 
   return false;

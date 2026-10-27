@@ -149,16 +149,31 @@ test("isPictureInPictureWindow detects PiP windows and excludes them from tiling
     is_override_redirect: () => false,
     get_window_type: () => 0,
     get_transient_for: () => null,
+    is_above: () => true,
+    is_on_all_workspaces: () => true,
     _isPipAble: true,
+  };
+
+  const youtubeTab = {
+    is_override_redirect: () => false,
+    get_window_type: () => 0,
+    get_transient_for: () => null,
+    get_title: () => "Never Gonna Give You Up - YouTube - Google Chrome",
+    is_above: () => false,
+    is_on_all_workspaces: () => false,
+    _isPipAble: true,
+    get_frame_rect: () => ({ width: 1920, height: 1040 }),
   };
 
   assert.strictEqual(isPictureInPictureWindow(chromePip), true);
   assert.strictEqual(isPictureInPictureWindow(firefoxPip), true);
   assert.strictEqual(isPictureInPictureWindow(rolePip), true);
   assert.strictEqual(isPictureInPictureWindow(pipAble), true);
+  assert.strictEqual(isPictureInPictureWindow(youtubeTab), false);
 
   assert.strictEqual(isWindowTileable(chromePip), false);
   assert.strictEqual(isWindowTileable(firefoxPip), false);
   assert.strictEqual(isWindowTileable(rolePip), false);
   assert.strictEqual(isWindowTileable(pipAble), false);
+  assert.strictEqual(isWindowTileable(youtubeTab), true);
 });

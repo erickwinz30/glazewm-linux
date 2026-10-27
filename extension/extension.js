@@ -290,8 +290,8 @@ export default class GlazeWMExtension extends Extension {
           winNode.window = mw;
         }
       }
+    }
   }
-
   _getWorkArea(wsIndex, monitorIndex) {
     const display = global.display;
     const wsManager = display ? display.get_workspace_manager() : null;

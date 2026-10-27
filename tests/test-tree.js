@@ -130,3 +130,26 @@ test("swapNodes swaps positions of two nodes in tree", () => {
   assert.strictEqual(parent.children[0], win2);
   assert.strictEqual(parent.children[1], win1);
 });
+
+test("Multi-monitor tree allocation and window re-parenting", () => {
+  const tree = new Tree();
+  const ws = tree.createNode(tree.root, NODE_TYPES.WORKSPACE, "ws-0");
+  const mon0 = tree.createNode(ws, NODE_TYPES.MONITOR, "mon-0", LAYOUT_TYPES.HSPLIT);
+  const mon1 = tree.createNode(ws, NODE_TYPES.MONITOR, "mon-1", LAYOUT_TYPES.HSPLIT);
+
+  const winA = tree.insertWindow(mon0, "winA");
+  const winB = tree.insertWindow(mon1, "winB");
+
+  assert.strictEqual(mon0.children.length, 1);
+  assert.strictEqual(mon1.children.length, 1);
+  assert.strictEqual(winA.parent, mon0);
+  assert.strictEqual(winB.parent, mon1);
+
+  // Simulate moving winB from monitor 1 to monitor 0
+  tree.removeNode(winB);
+  assert.strictEqual(mon1.children.length, 0);
+  const winBNew = tree.insertWindow(mon0, "winB");
+  assert.strictEqual(mon0.children.length, 2);
+  assert.strictEqual(winBNew.parent, mon0);
+  assert.strictEqual(Math.round((winA.percent + winBNew.percent) * 100) / 100, 1.0);
+});

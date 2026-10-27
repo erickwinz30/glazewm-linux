@@ -1,0 +1,9 @@
+# Generated schema binaries
+gschemas.compiled
+extension/schemas/gschemas.compiled
+
+# OS / editor artifacts
+.DS_Store
+Thumbs.db
+*.swp
+*~

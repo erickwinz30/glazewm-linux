@@ -7,6 +7,9 @@ DEST="${HOME}/.local/share/gnome-shell/extensions/${UUID}"
 echo "Installing GlazeWM extension to ${DEST}..."
 mkdir -p "${DEST}"
 cp -r extension/* "${DEST}/"
+
+echo "Compiling GSettings schemas..."
+glib-compile-schemas "${DEST}/schemas/"
 echo "Registering extension in GSettings enabled-extensions..."
 CURRENT_EXTS=$(gsettings get org.gnome.shell enabled-extensions)
 if [[ "$CURRENT_EXTS" != *"$UUID"* ]]; then

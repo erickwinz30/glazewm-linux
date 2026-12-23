@@ -2,6 +2,8 @@
 
 Standalone native tiling window manager extension for GNOME Shell (45–51+) providing GlazeWM-style BSP tiling, proportional resizing, 80% unfocused opacity, and keyboard navigation.
 
+**Topics:** [`gnome-shell`](https://github.com/topics/gnome-shell) · [`gnome-extension`](https://github.com/topics/gnome-extension) · [`gnome`](https://github.com/topics/gnome) · [`tiling-window-manager`](https://github.com/topics/tiling-window-manager) · [`wayland`](https://github.com/topics/wayland) · [`glazewm`](https://github.com/topics/glazewm) · [`javascript`](https://github.com/topics/javascript) · [`linux`](https://github.com/topics/linux)
+
 ## Screenshot
 
 ![GlazeWM for GNOME Shell tiling a terminal, file manager, editor, and browser](docs/screenshot.png)

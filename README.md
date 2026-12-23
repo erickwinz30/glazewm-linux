@@ -2,6 +2,66 @@
 
 Standalone native tiling window manager extension for GNOME Shell (45–51+) providing GlazeWM-style BSP tiling, proportional resizing, 80% unfocused opacity, and keyboard navigation.
 
+## Screenshot
+
+![GlazeWM for GNOME Shell tiling a terminal, file manager, editor, and browser](docs/screenshot.png)
+
+## Requirements
+
+- GNOME Shell 45–51
+- `make` and `glib-compile-schemas` (GLib) for building and installation
+- Node.js 18+ for running tests
+
+On Fedora:
+
+```bash
+sudo dnf install make glib2 nodejs
+```
+
+On Ubuntu/Debian:
+
+```bash
+sudo apt install make libglib2.0-bin nodejs
+```
+
+## Installation
+
+Clone and install:
+
+```bash
+git clone https://github.com/erickwinz30/glazewm-linux.git
+cd glazewm-linux
+bash scripts/install-local.sh
+```
+
+The script installs the extension to `~/.local/share/gnome-shell/extensions/glazewm@erickwinz.github.io`, compiles the GSettings schemas, registers it in `org.gnome.shell enabled-extensions`, and enables it.
+
+Restart GNOME Shell to load the extension:
+
+- **Wayland:** log out and back in.
+- **X11:** press `Alt+F2`, type `r`, and press Enter.
+
+If it is not enabled after restarting, run:
+
+```bash
+gnome-extensions enable glazewm@erickwinz.github.io
+```
+
+### Manual install
+
+```bash
+make install
+```
+
+`make install` compiles the schemas and copies the extension to `~/.local/share/gnome-shell/extensions/glazewm@erickwinz.github.io`, but does not enable it. After restarting GNOME Shell, enable it with the command above or from the GNOME Extensions app.
+
+### Development
+
+```bash
+make check  # syntax checks
+make test   # unit tests
+```
+
 ## Architecture & Features
 
 - **Pure BSP Tree Engine** (`extension/src/tree.js`): Pure JavaScript BSP model implementing GlazeWM's proportional resizing (`resize_tiling_container.rs` algorithm conserving sibling sums strictly to 1.0, minimum tile size 5%).
@@ -10,58 +70,40 @@ Standalone native tiling window manager extension for GNOME Shell (45–51+) pro
 - **Keybinding Manager** (`extension/src/keybindings.js`): Native GNOME Shell keybinding registration via `Main.wm`.
 - **Extension Lifecycle** (`extension/extension.js`): Standard GNOME Shell ESM entrypoint.
 
-## Installation & Build
-
-```bash
-# Compile GSettings schemas
-make schemas
-
-# Install extension to ~/.local/share/gnome-shell/extensions/glazewm@erickwinz.github.io
-make install
-
-# Run unit tests
-make test
-```
-
-Or run the installation script:
-```bash
-bash scripts/install-local.sh
-```
-
 ## Keybindings Reference
 
 ### Workspaces
-- `Alt + 1..9`: Fokus ke workspace 1 sampai 9.
-- `Alt + Shift + 1..9`: Lempar window aktif ke workspace 1 sampai 9.
-- `Alt + Y`: Lompat ke workspace sebelumnya (recent workspace).
+- `Alt + 1..9`: Focus workspace 1 to 9.
+- `Alt + Shift + 1..9`: Move active window to workspace 1 to 9.
+- `Alt + Y`: Jump to the previous workspace.
 
 ### Focus & Navigation
-- `Alt + J`: Fokus window kiri.
-- `Alt + L`: Fokus window kanan.
+- `Alt + J`: Focus window to the left.
+- `Alt + L`: Focus window to the right.
 
 ### Window Movement / Swap
-- `Alt + Shift + J`: Geser / swap ke kiri.
-- `Alt + Shift + L`: Geser / swap ke kanan.
-- `Alt + Shift + I`: Geser / swap ke atas.
-- `Alt + Shift + K`: Geser / swap ke bawah.
+- `Alt + Shift + J`: Move / swap left.
+- `Alt + Shift + L`: Move / swap right.
+- `Alt + Shift + I`: Move / swap up.
+- `Alt + Shift + K`: Move / swap down.
 
 ### Resizing (GlazeWM Algorithm)
-- `Alt + U`: Kecilkan lebar window aktif (-2%).
-- `Alt + P`: Lebarkan lebar window aktif (+2%).
-- `Alt + I`: Kecilkan tinggi window aktif (-2%).
-- `Alt + O`: Lebarkan tinggi window aktif (+2%).
+- `Alt + U`: Shrink active window width (-2%).
+- `Alt + P`: Grow active window width (+2%).
+- `Alt + I`: Shrink active window height (-2%).
+- `Alt + O`: Grow active window height (+2%).
 
 ### Window State & Toggles
 - `Alt + Shift + Space`: Toggle floating window.
 - `Alt + V`: Toggle split orientation (horizontal / vertical).
 - `Alt + F`: Toggle fullscreen.
 - `Alt + M`: Minimize window.
-- `Alt + Shift + Q`: Tutup window (close).
+- `Alt + Shift + Q`: Close window.
 
 ## Visual Styling
 - **Gap**: `4px` uniform inner and outer gaps.
 - **Border**: Clean native styling.
-- **Opacity**: Window aktif `100%` (`255`), window non-fokus `80%` (`204`).
+- **Opacity**: Active window `100%` (`255`), unfocused window `80%` (`204`).
 
 ## License
 

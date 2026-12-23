@@ -62,3 +62,13 @@ bash scripts/install-local.sh
 - **Gap**: `4px` uniform inner and outer gaps.
 - **Border**: Clean native styling.
 - **Opacity**: Window aktif `100%` (`255`), window non-fokus `80%` (`204`).
+
+## License
+
+This project is licensed under the GNU General Public License v3.0 or later (GPL-3.0-or-later). See [LICENSE](LICENSE) for the full text.
+
+The files under `patches/` originate from the Forge GNOME extension (GPL-3.0-or-later). The tiling and resize behavior is inspired by GlazeWM (GPL-3.0). This project is not affiliated with GlazeWM or the GNOME project.
+
+## Contributing
+
+Contributions are welcome. Open an issue or pull request at https://github.com/erickwinz30/glazewm-linux. Run `make check` and `make test` before submitting a pull request.

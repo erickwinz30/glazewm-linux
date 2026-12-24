@@ -212,7 +212,7 @@ export function resolveWorkspaceIndex(metaWindow, display) {
   return 0;
 }
 /**
- * Detects Picture-in-Picture windows (Chrome, Firefox, Safari, pip-on-top, etc.)
+ * Detects windows that should be excluded from tiling as Picture-in-Picture.
  */
 export function isPictureInPictureWindow(metaWindow) {
   if (!metaWindow) return false;
@@ -262,6 +262,29 @@ export function isPictureInPictureWindow(metaWindow) {
 
   return false;
 }
+
+/**
+ * Strict PiP evidence used only when pinning native Wayland windows.
+ */
+export function isPictureInPicturePinCandidate(metaWindow) {
+  if (!metaWindow) return false;
+
+  const title = typeof metaWindow.get_title === "function"
+    ? metaWindow.get_title()
+    : metaWindow.title;
+  if (typeof title === "string") {
+    const normalizedTitle = title.trim().toLowerCase().replace(/\s+/g, " ");
+    if (normalizedTitle === "picture in picture" || normalizedTitle === "picture-in-picture") {
+      return true;
+    }
+  }
+
+  const role = typeof metaWindow.get_role === "function"
+    ? metaWindow.get_role()
+    : metaWindow.role;
+  return typeof role === "string" && role.trim().toLowerCase() === "pictureinpicture";
+}
+
 /**
  * Checks whether a MetaWindow is eligible for tiling management.
  */

@@ -24,6 +24,7 @@ import {
   isPictureInPictureWindow,
   resizeFloatingRect,
   moveFloatingRect,
+  isPictureInPicturePinCandidate,
 } from "./src/tiler.js";
 import {
   updateWindowOpacity,
@@ -36,6 +37,7 @@ export default class GlazeWMExtension extends Extension {
     this._settings = this.getSettings("org.gnome.shell.extensions.glazewm");
     this._signals = [];
     this._trackedWindows = new Map();
+    this._pipWindows = new Map();
     this._floatingWindowIds = new Set();
     this._tileIdleId = 0;
     this._lastFocusedNode = null;
@@ -70,7 +72,8 @@ export default class GlazeWMExtension extends Extension {
     });
 
     if (global.window_manager) {
-      this._connectSignal(global.window_manager, "map", () => {
+      this._connectSignal(global.window_manager, "map", (_, actor) => {
+        this._watchPipWindow(actor?.meta_window, actor);
         this._queueTileAll();
       });
     }
@@ -138,6 +141,9 @@ export default class GlazeWMExtension extends Extension {
       }
     });
 
+    // Watch all clients, including unmapped actors on inactive workspaces.
+    this._watchAllPipWindows();
+
     // Initial tiling and opacity pass
     this._rebuildTree();
     this._queueTileAll();
@@ -160,6 +166,14 @@ export default class GlazeWMExtension extends Extension {
       }
     }
     this._signals = [];
+
+    if (this._pipWindows) {
+      for (const info of this._pipWindows.values()) {
+        this._releasePipWindow(info);
+      }
+      this._pipWindows.clear();
+      this._pipWindows = null;
+    }
 
     if (this._trackedWindows) {
       for (const [winId, info] of this._trackedWindows) {
@@ -309,6 +323,134 @@ export default class GlazeWMExtension extends Extension {
       .map((actor) => actor.meta_window)
       .filter((mw) => Boolean(mw) && (typeof mw.is_alive !== "function" || mw.is_alive()));
   }
+
+  _isNativeWaylandWindow(metaWindow) {
+    return metaWindow?.get_client_type?.() === Meta.WindowClientType.WAYLAND;
+  }
+
+  _watchAllPipWindows() {
+    if (!this._pipWindows || typeof global.get_window_actors !== "function") return;
+    for (const actor of global.get_window_actors()) {
+      if (actor?.meta_window) this._watchPipWindow(actor.meta_window, actor);
+    }
+  }
+
+  _watchPipWindow(metaWindow, actor = null) {
+    if (!this._pipWindows || !this._isNativeWaylandWindow(metaWindow)) return;
+    const currentActor = actor ?? metaWindow.get_compositor_private?.();
+    if (!currentActor || currentActor.meta_window !== metaWindow) return;
+
+    const winId = String(metaWindow.get_id());
+    let info = this._pipWindows.get(winId);
+    if (info && info.window !== metaWindow) {
+      this._releasePipWindow(info, true);
+      info = null;
+    }
+
+    if (!info) {
+      info = {
+        winId,
+        window: metaWindow,
+        actor: null,
+        titleNotifyId: 0,
+        unmanagedId: 0,
+        mappedNotifyId: 0,
+        idleId: 0,
+        pinned: false,
+        addedFloatingId: false,
+      };
+      this._pipWindows.set(winId, info);
+      info.titleNotifyId = metaWindow.connect("notify::title", () => this._queuePipPin(info));
+      info.unmanagedId = metaWindow.connect("unmanaging", () => {
+        this._releasePipWindow(info, true);
+      });
+    }
+
+    if (currentActor !== info.actor) {
+      if (info.actor && info.mappedNotifyId) {
+        try {
+          info.actor.disconnect(info.mappedNotifyId);
+        } catch (err) {}
+      }
+      info.actor = currentActor;
+      info.mappedNotifyId = currentActor?.connect("notify::mapped", () => {
+        if (currentActor.is_mapped?.()) this._queuePipPin(info);
+      }) ?? 0;
+    }
+
+    if (isPictureInPicturePinCandidate(metaWindow)) this._queuePipPin(info);
+  }
+
+  _queuePipPin(info) {
+    if (!this._pipWindows || this._pipWindows.get(info.winId) !== info || info.idleId) return;
+    if (info.pinned || !isPictureInPicturePinCandidate(info.window)) return;
+    const actor = info.actor;
+    if (!actor?.is_mapped?.()) return;
+
+    info.idleId = GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
+      info.idleId = 0;
+      if (!this._pipWindows || this._pipWindows.get(info.winId) !== info) {
+        return GLib.SOURCE_REMOVE;
+      }
+
+      if (actor !== info.actor) {
+        this._queuePipPin(info);
+        return GLib.SOURCE_REMOVE;
+      }
+
+      const currentActor = info.window.get_compositor_private?.();
+      if (currentActor !== actor) {
+        if (currentActor?.meta_window === info.window) this._watchPipWindow(info.window, currentActor);
+        return GLib.SOURCE_REMOVE;
+      }
+      if (
+        actor.meta_window !== info.window ||
+        !actor.is_mapped?.() ||
+        !this._isNativeWaylandWindow(info.window) ||
+        !isPictureInPicturePinCandidate(info.window)
+      ) {
+        return GLib.SOURCE_REMOVE;
+      }
+
+      const mw = info.window;
+      if (!mw.is_above()) mw.make_above();
+      if (!mw.is_on_all_workspaces()) mw.stick();
+      if (!this._floatingWindowIds.has(info.winId)) {
+        this._floatingWindowIds.add(info.winId);
+        info.addedFloatingId = true;
+      }
+      info.pinned = true;
+      this._removeWindow(mw);
+      this._queueTileAll();
+      return GLib.SOURCE_REMOVE;
+    });
+  }
+
+  _releasePipWindow(info, removeOwnedFloatingId = false) {
+    if (info.idleId) {
+      GLib.source_remove(info.idleId);
+      info.idleId = 0;
+    }
+    for (const [source, id] of [
+      [info.window, info.titleNotifyId],
+      [info.window, info.unmanagedId],
+      [info.actor, info.mappedNotifyId],
+    ]) {
+      if (!source || !id) continue;
+      try {
+        source.disconnect(id);
+      } catch (err) {}
+    }
+    if (removeOwnedFloatingId && info.addedFloatingId) {
+      this._floatingWindowIds?.delete(info.winId);
+    }
+    if (this._pipWindows?.get(info.winId) === info) this._pipWindows.delete(info.winId);
+    info.titleNotifyId = 0;
+    info.unmanagedId = 0;
+    info.mappedNotifyId = 0;
+    info.actor = null;
+  }
+
   _ensureWindowTracked(metaWindow) {
     if (!metaWindow || !isWindowTileable(metaWindow)) return;
     const winId = String(metaWindow.get_id());
@@ -319,6 +461,16 @@ export default class GlazeWMExtension extends Extension {
     let titleNotifyId = 0;
     let aboveNotifyId = 0;
     let onAllWsNotifyId = 0;
+    const trackedInfo = {
+      unmanagedId: 0,
+      sizeChangedId: 0,
+      wsChangedId: 0,
+      titleNotifyId: 0,
+      aboveNotifyId: 0,
+      onAllWsNotifyId: 0,
+      addedFloatingId: false,
+      window: metaWindow,
+    };
 
     const unmanagedId = metaWindow.connect("unmanaged", () => {
       metaWindow.disconnect(unmanagedId);
@@ -328,18 +480,21 @@ export default class GlazeWMExtension extends Extension {
       if (aboveNotifyId) metaWindow.disconnect(aboveNotifyId);
       if (onAllWsNotifyId) metaWindow.disconnect(onAllWsNotifyId);
       this._trackedWindows?.delete(winId);
+      if (trackedInfo.addedFloatingId) this._floatingWindowIds?.delete(winId);
       this._removeWindow(metaWindow);
     });
 
     const checkAndHandlePip = () => {
-      if (isPictureInPictureWindow(metaWindow)) {
-        if (titleNotifyId) { metaWindow.disconnect(titleNotifyId); titleNotifyId = 0; }
-        if (aboveNotifyId) { metaWindow.disconnect(aboveNotifyId); aboveNotifyId = 0; }
-        if (onAllWsNotifyId) { metaWindow.disconnect(onAllWsNotifyId); onAllWsNotifyId = 0; }
-        this._floatingWindowIds.add(winId);
-        this._removeWindow(metaWindow);
-        this._queueTileAll();
+      if (!isPictureInPictureWindow(metaWindow)) return;
+      if (titleNotifyId) { metaWindow.disconnect(titleNotifyId); titleNotifyId = 0; }
+      if (aboveNotifyId) { metaWindow.disconnect(aboveNotifyId); aboveNotifyId = 0; }
+      if (onAllWsNotifyId) { metaWindow.disconnect(onAllWsNotifyId); onAllWsNotifyId = 0; }
+      if (!this._floatingWindowIds?.has(winId)) {
+        this._floatingWindowIds?.add(winId);
+        trackedInfo.addedFloatingId = true;
       }
+      this._removeWindow(metaWindow);
+      this._queueTileAll();
     };
 
     titleNotifyId = metaWindow.connect("notify::title", checkAndHandlePip);
@@ -370,15 +525,15 @@ export default class GlazeWMExtension extends Extension {
       }
     });
 
-    this._trackedWindows?.set(winId, {
+    Object.assign(trackedInfo, {
       unmanagedId,
       sizeChangedId,
       wsChangedId,
       titleNotifyId,
       aboveNotifyId,
       onAllWsNotifyId,
-      window: metaWindow,
     });
+    this._trackedWindows?.set(winId, trackedInfo);
   }
 
   _syncWindowToTree(metaWindow) {

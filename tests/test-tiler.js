@@ -1,7 +1,13 @@
 import test from "node:test";
 import assert from "node:assert";
 import { Tree, NODE_TYPES, LAYOUT_TYPES } from "../extension/src/tree.js";
-import { computeLayout, resolveWorkspaceIndex, isWindowTileable, isPictureInPictureWindow } from "../extension/src/tiler.js";
+import {
+  computeLayout,
+  resolveWorkspaceIndex,
+  isWindowTileable,
+  isPictureInPictureWindow,
+  isPictureInPicturePinCandidate,
+} from "../extension/src/tiler.js";
 
 test("computeLayout splits workArea with 4px gaps correctly", () => {
   const tree = new Tree();
@@ -176,4 +182,32 @@ test("isPictureInPictureWindow detects PiP windows and excludes them from tiling
   assert.strictEqual(isWindowTileable(rolePip), false);
   assert.strictEqual(isWindowTileable(pipAble), false);
   assert.strictEqual(isWindowTileable(youtubeTab), true);
+});
+
+test("isPictureInPicturePinCandidate requires exact normalized title or role", () => {
+  const makeWindow = (title, extra = {}) => ({
+    get_title: () => title,
+    ...extra,
+  });
+  const chromePip = makeWindow(" Picture   in picture ");
+  const firefoxPip = makeWindow("Picture-in-Picture");
+  const rolePip = makeWindow("Video Stream", { get_role: () => " PictureInPicture " });
+  const noTitle = makeWindow(null);
+  const pipArticle = makeWindow("Picture in picture: browser support and controls");
+  const browserSuffixedPip = makeWindow("Picture in picture - Google Chrome");
+  const barePip = makeWindow("PiP");
+  const geometryAndFlagsOnly = makeWindow("Calculator", {
+    is_above: () => true,
+    get_frame_rect: () => ({ width: 320, height: 180 }),
+    _isPipAble: true,
+  });
+
+  assert.strictEqual(isPictureInPicturePinCandidate(chromePip), true);
+  assert.strictEqual(isPictureInPicturePinCandidate(firefoxPip), true);
+  assert.strictEqual(isPictureInPicturePinCandidate(rolePip), true);
+  assert.strictEqual(isPictureInPicturePinCandidate(noTitle), false);
+  assert.strictEqual(isPictureInPicturePinCandidate(pipArticle), false);
+  assert.strictEqual(isPictureInPicturePinCandidate(browserSuffixedPip), false);
+  assert.strictEqual(isPictureInPicturePinCandidate(barePip), false);
+  assert.strictEqual(isPictureInPicturePinCandidate(geometryAndFlagsOnly), false);
 });

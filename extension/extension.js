@@ -14,6 +14,7 @@ import {
   NODE_TYPES,
   LAYOUT_TYPES,
   resizeTilingNode,
+  moveBorder,
   findContainerToResize,
 } from "./src/tree.js";
 import {
@@ -33,18 +34,20 @@ import {
 import { KeybindingManager } from "./src/keybindings.js";
 
 export default class GlazeWMExtension extends Extension {
+  // Kept across disable(): GNOME reloads us whenever an extension loaded before us stops
+  _tree = new Tree();
+  _floatingWindowIds = new Set();
+
   enable() {
     this._settings = this.getSettings("org.gnome.shell.extensions.glazewm");
     this._signals = [];
     this._trackedWindows = new Map();
+    this._unmaximizing = new Set();
     this._pipWindows = new Map();
-    this._floatingWindowIds = new Set();
     this._tileIdleId = 0;
     this._lastFocusedNode = null;
     this._previousWorkspaceIndex = 0;
     this._activeWorkspaceIndex = 0;
-    // Initialize BSP Tree
-    this._tree = new Tree();
     this._ensureWorkspaces();
 
     // Initialize Keybindings
@@ -68,27 +71,23 @@ export default class GlazeWMExtension extends Extension {
         this._lastFocusedNode = focused;
       }
       this._queueTileAll();
-      this._updateOpacity();
     });
 
     if (global.window_manager) {
       this._connectSignal(global.window_manager, "map", (_, actor) => {
         this._watchPipWindow(actor?.meta_window, actor);
+        // Not at window-created: its type, parent and size are still unknown there
+        this._trackWindow(actor?.meta_window);
         this._queueTileAll();
       });
+      // size-change: entering or leaving maximized and fullscreen
+      for (const signal of ["minimize", "unminimize", "size-change"]) {
+        this._connectSignal(global.window_manager, signal, () => this._queueTileAll());
+      }
     }
 
-    if (Main.wm) {
-      this._connectSignal(Main.wm, "minimize", () => {
-        this._queueTileAll();
-      });
-      this._connectSignal(Main.wm, "unminimize", () => {
-        this._queueTileAll();
-      });
-    }
-
-    this._connectSignal(display, "window-created", (_, metaWindow) => {
-      this._trackWindow(metaWindow);
+    this._connectSignal(display, "grab-op-end", (_, metaWindow, op) => {
+      this._onGrabEnd(metaWindow, op);
     });
     this._connectSignal(display, "window-entered-monitor", (_, monitorIndex, metaWindow) => {
       if (!metaWindow || !isWindowTileable(metaWindow)) return;
@@ -107,17 +106,6 @@ export default class GlazeWMExtension extends Extension {
           this._activeWorkspaceIndex = current;
         }
         this._rebuildTree();
-        const primaryMonIdx = global.display?.get_primary_monitor?.() ?? this._getMonitorIndices()[0] ?? 0;
-        const monNode = this._getMonitorNode(current, primaryMonIdx);
-        if (monNode) {
-          const wins = this._tree.getWindows(monNode);
-          const firstWin = wins[0]?.window;
-          if (firstWin && (typeof firstWin.is_alive !== "function" || firstWin.is_alive())) {
-            if (typeof firstWin.activate === "function") {
-              firstWin.activate(global.get_current_time());
-            }
-          }
-        }
         this._queueTileAll();
         this._updateOpacity();
       });
@@ -169,22 +157,17 @@ export default class GlazeWMExtension extends Extension {
 
     if (this._pipWindows) {
       for (const info of this._pipWindows.values()) {
-        this._releasePipWindow(info);
+        this._releasePipWindow(info, true);
       }
       this._pipWindows.clear();
       this._pipWindows = null;
     }
 
     if (this._trackedWindows) {
-      for (const [winId, info] of this._trackedWindows) {
+      for (const info of this._trackedWindows.values()) {
         try {
           const mw = info.window;
-          if (info.unmanagedId) mw.disconnect(info.unmanagedId);
-          if (info.sizeChangedId) mw.disconnect(info.sizeChangedId);
-          if (info.wsChangedId) mw.disconnect(info.wsChangedId);
-          if (info.titleNotifyId) mw.disconnect(info.titleNotifyId);
-          if (info.aboveNotifyId) mw.disconnect(info.aboveNotifyId);
-          if (info.onAllWsNotifyId) mw.disconnect(info.onAllWsNotifyId);
+          for (const id of info.signalIds) mw.disconnect(id);
         } catch (err) {}
       }
       this._trackedWindows.clear();
@@ -198,10 +181,9 @@ export default class GlazeWMExtension extends Extension {
     // Reset window opacities to 255
     resetWindowOpacity(this._getAllMetaWindows());
 
-    // Clean up tree and state
-    this._floatingWindowIds.clear();
+    // Clean up state. The layout stays for the next enable(), without holding on to windows
+    for (const node of this._tree.getWindows()) node.window = null;
     this._lastFocusedNode = null;
-    this._tree = null;
     this._settings = null;
   }
 
@@ -305,7 +287,6 @@ export default class GlazeWMExtension extends Extension {
           if (wsWindows) {
             for (const w of wsWindows) {
               if (w && !list.includes(w)) {
-                if (typeof w.is_alive === "function" && !w.is_alive()) continue;
                 list.push(w);
               }
             }
@@ -321,7 +302,7 @@ export default class GlazeWMExtension extends Extension {
     return global
       .get_window_actors()
       .map((actor) => actor.meta_window)
-      .filter((mw) => Boolean(mw) && (typeof mw.is_alive !== "function" || mw.is_alive()));
+      .filter(Boolean);
   }
 
   _isNativeWaylandWindow(metaWindow) {
@@ -456,65 +437,27 @@ export default class GlazeWMExtension extends Extension {
     const winId = String(metaWindow.get_id());
     if (this._trackedWindows?.has(winId)) return;
 
-    let sizeChangedId = 0;
-    let wsChangedId = 0;
-    let titleNotifyId = 0;
-    let aboveNotifyId = 0;
-    let onAllWsNotifyId = 0;
-    const trackedInfo = {
-      unmanagedId: 0,
-      sizeChangedId: 0,
-      wsChangedId: 0,
-      titleNotifyId: 0,
-      aboveNotifyId: 0,
-      onAllWsNotifyId: 0,
-      addedFloatingId: false,
-      window: metaWindow,
-    };
+    const trackedInfo = { signalIds: [], window: metaWindow };
 
     const unmanagedId = metaWindow.connect("unmanaged", () => {
-      metaWindow.disconnect(unmanagedId);
-      if (sizeChangedId) metaWindow.disconnect(sizeChangedId);
-      if (wsChangedId) metaWindow.disconnect(wsChangedId);
-      if (titleNotifyId) metaWindow.disconnect(titleNotifyId);
-      if (aboveNotifyId) metaWindow.disconnect(aboveNotifyId);
-      if (onAllWsNotifyId) metaWindow.disconnect(onAllWsNotifyId);
+      for (const id of trackedInfo.signalIds) metaWindow.disconnect(id);
       this._trackedWindows?.delete(winId);
-      if (trackedInfo.addedFloatingId) this._floatingWindowIds?.delete(winId);
+      this._floatingWindowIds.delete(winId);
+      this._unmaximizing.delete(winId);
       this._removeWindow(metaWindow);
     });
 
     const checkAndHandlePip = () => {
       if (!isPictureInPictureWindow(metaWindow)) return;
-      if (titleNotifyId) { metaWindow.disconnect(titleNotifyId); titleNotifyId = 0; }
-      if (aboveNotifyId) { metaWindow.disconnect(aboveNotifyId); aboveNotifyId = 0; }
-      if (onAllWsNotifyId) { metaWindow.disconnect(onAllWsNotifyId); onAllWsNotifyId = 0; }
-      if (!this._floatingWindowIds?.has(winId)) {
-        this._floatingWindowIds?.add(winId);
-        trackedInfo.addedFloatingId = true;
-      }
+      this._floatingWindowIds.add(winId);
       this._removeWindow(metaWindow);
-      this._queueTileAll();
     };
 
-    titleNotifyId = metaWindow.connect("notify::title", checkAndHandlePip);
-    aboveNotifyId = metaWindow.connect("notify::above", checkAndHandlePip);
-    onAllWsNotifyId = metaWindow.connect("notify::on-all-workspaces", checkAndHandlePip);
+    const titleNotifyId = metaWindow.connect("notify::title", checkAndHandlePip);
+    const aboveNotifyId = metaWindow.connect("notify::above", checkAndHandlePip);
+    const onAllWsNotifyId = metaWindow.connect("notify::on-all-workspaces", checkAndHandlePip);
 
-    sizeChangedId = metaWindow.connect("size-changed", () => {
-      if (typeof metaWindow.get_frame_rect === "function") {
-        const r = metaWindow.get_frame_rect();
-        if (r && r.width > 0 && r.height > 0) {
-          if (sizeChangedId) {
-            metaWindow.disconnect(sizeChangedId);
-            sizeChangedId = 0;
-          }
-          this._queueTileAll();
-        }
-      }
-    });
-
-    wsChangedId = metaWindow.connect("workspace-changed", () => {
+    const wsChangedId = metaWindow.connect("workspace-changed", () => {
       this._rebuildTree();
       const wsManager = global.display?.get_workspace_manager();
       const activeWs = wsManager ? wsManager.get_active_workspace_index() : 0;
@@ -525,14 +468,14 @@ export default class GlazeWMExtension extends Extension {
       }
     });
 
-    Object.assign(trackedInfo, {
-      unmanagedId,
-      sizeChangedId,
-      wsChangedId,
-      titleNotifyId,
-      aboveNotifyId,
-      onAllWsNotifyId,
+    // unmaximize() moves the window only once its client has caught up, after we placed it
+    const positionId = metaWindow.connect("position-changed", () => {
+      if (this._unmaximizing.delete(winId)) this._queueTileAll();
     });
+
+    trackedInfo.signalIds.push(
+      unmanagedId, wsChangedId, titleNotifyId, aboveNotifyId, onAllWsNotifyId, positionId
+    );
     this._trackedWindows?.set(winId, trackedInfo);
   }
 
@@ -560,9 +503,11 @@ export default class GlazeWMExtension extends Extension {
     } else {
       winNode.window = metaWindow;
       if (!monNode.contains(winNode)) {
+        const { tiled } = winNode;
         this._tree.removeNode(winNode);
         winNode = this._tree.insertWindow(monNode, winId);
         winNode.window = metaWindow;
+        winNode.tiled = tiled;
       }
     }
   }
@@ -574,10 +519,6 @@ export default class GlazeWMExtension extends Extension {
     this._queueTileAll();
   }
 
-  _onWindowCreated(metaWindow) {
-    this._trackWindow(metaWindow);
-  }
-
   _removeWindow(metaWindow) {
     if (!this._tree || !metaWindow) return;
     const winId = String(metaWindow.get_id());
@@ -587,16 +528,15 @@ export default class GlazeWMExtension extends Extension {
         this._lastFocusedNode = null;
       }
       this._tree.removeNode(node);
-      if (this._isTilingEnabled()) {
-        this._queueTileAll();
-      }
     }
-    this._updateOpacity();
+    this._queueTileAll();
   }
 
   _rebuildTree() {
     if (!this._tree) return;
-    const allWindows = this._getAllMetaWindows().filter(isWindowTileable);
+    // A window without a size is still opening; map tracks it once its type is known
+    const allWindows = this._getAllMetaWindows()
+      .filter((w) => isWindowTileable(w) && w.get_frame_rect().width > 0);
     const activeWinIds = new Set(allWindows.map((w) => String(w.get_id())));
 
     // Prune stale / closed window nodes
@@ -648,7 +588,8 @@ export default class GlazeWMExtension extends Extension {
     });
   }
   _tileWorkspace(wsIndex) {
-    if (!this._isTilingEnabled() || !this._tree) return;
+    // Never pull a window out of the user's hand; grab-op-end tiles again
+    if (!this._isTilingEnabled() || !this._tree || global.display.is_grabbed?.()) return;
 
     const gapSize = this._getGapSize();
     const monitorIndices = this._getMonitorIndices();
@@ -665,10 +606,6 @@ export default class GlazeWMExtension extends Extension {
         const mw = node?.window;
         if (!mw) continue;
 
-        // Skip windows that are dead, minimized, or fullscreen
-        if (typeof mw.is_alive === "function" && !mw.is_alive()) continue;
-        if (typeof mw.is_minimized === "function" && mw.is_minimized()) continue;
-        if (mw.minimized) continue;
         if (typeof mw.is_fullscreen === "function" && mw.is_fullscreen()) continue;
 
         // Window MUST have a live compositor actor before moving on Wayland
@@ -683,24 +620,59 @@ export default class GlazeWMExtension extends Extension {
           if (!frameRect || frameRect.width <= 0 || frameRect.height <= 0) continue;
         }
 
+        // Only a window that opens maximized is made to tile; later on it was the user's wish
+        const isMaximized = mw.maximized_horizontally && mw.maximized_vertically;
+        if (isMaximized && node.tiled) continue;
+        node.tiled = true;
+
         try {
-          if (typeof mw.is_maximized === "function" && mw.is_maximized()) {
-            mw.unmaximize();
-          }
+          // One direction only: dropped at a screen edge, where GNOME tiles it to half the screen
+          const unmaximize = mw.maximized_horizontally || mw.maximized_vertically;
+          if (unmaximize) mw.unmaximize();
           if (actor && typeof actor.remove_all_transitions === "function") {
             actor.remove_all_transitions();
           }
-          if (typeof mw.move_frame === "function") {
-            mw.move_frame(true, rect.x, rect.y);
-          }
+          // No move_frame first: the window would jump at its old size, maybe onto the next monitor
           if (typeof mw.move_resize_frame === "function") {
             mw.move_resize_frame(true, rect.x, rect.y, rect.width, rect.height);
           }
+          if (unmaximize) this._unmaximizing.add(winId);
         } catch (err) {
           // Guard against any transient Mutter window state changes
         }
       }
     }
+  }
+
+  /** A tile moved or resized with the mouse changes the layout, instead of being put back. */
+  _onGrabEnd(metaWindow, op) {
+    const node = metaWindow && this._tree?.findNodeByWindowId(String(metaWindow.get_id()));
+    if (node?.isShown() && this._isTilingEnabled()) {
+      const gap = this._getGapSize();
+      const workArea = this._getWorkArea(
+        resolveWorkspaceIndex(metaWindow, global.display),
+        resolveMonitorForWindow(metaWindow, global.display)
+      );
+      const rects = computeLayout(node.parent, workArea, gap);
+      const tiles = node.parent.children.filter((c) => c.isShown());
+
+      const { MOVING, MOVING_UNCONSTRAINED, KEYBOARD_MOVING } = Meta.GrabOp;
+      if ([MOVING, MOVING_UNCONSTRAINED, KEYBOARD_MOVING].includes(op)) {
+        const [x, y] = global.get_pointer();
+        const target = tiles.find(({ id }) => {
+          const r = rects[id];
+          return x >= r.x - gap && x < r.x + r.width + gap && y >= r.y - gap && y < r.y + r.height + gap;
+        });
+        if (target) this._tree.swapNodes(node, target);
+      } else {
+        const [start, size] = node.parent.layout === LAYOUT_TYPES.HSPLIT ? ["x", "width"] : ["y", "height"];
+        const frame = metaWindow.get_frame_rect();
+        const tile = rects[node.id];
+        const neighbour = tiles[tiles.indexOf(node) + (frame[start] === tile[start] ? 1 : -1)];
+        if (neighbour) moveBorder(node, neighbour, node.percent * (frame[size] / tile[size] - 1));
+      }
+    }
+    this._queueTileAll();
   }
 
   _tileAll() {
@@ -717,7 +689,7 @@ export default class GlazeWMExtension extends Extension {
 
     const floatingMwSet = new Set();
     for (const mw of allWindows) {
-      if (this._floatingWindowIds.has(String(mw.get_id()))) {
+      if (this._floatingWindowIds.has(String(mw.get_id())) || isPictureInPictureWindow(mw)) {
         floatingMwSet.add(mw);
       }
     }
@@ -762,7 +734,6 @@ export default class GlazeWMExtension extends Extension {
   _getFocusedNode() {
     const mw = global.display?.focus_window;
     if (!mw || !this._tree) return null;
-    if (typeof mw.is_alive === "function" && !mw.is_alive()) return null;
     return this._tree.findNodeByWindowId(String(mw.get_id()));
   }
 
@@ -770,7 +741,7 @@ export default class GlazeWMExtension extends Extension {
     const node = this._getFocusedNode();
     if (!node || !node.parent) return;
 
-    const siblings = node.parent.children;
+    const siblings = node.parent.children.filter((c) => c.isShown());
     const idx = siblings.indexOf(node);
     const targetIdx = idx + direction;
 
@@ -793,7 +764,7 @@ export default class GlazeWMExtension extends Extension {
     const node = this._getFocusedNode();
     if (!node || !node.parent) return;
 
-    const siblings = node.parent.children;
+    const siblings = node.parent.children.filter((c) => c.isShown());
     const idx = siblings.indexOf(node);
     const targetIdx = idx + (direction === "left" || direction === "up" ? -1 : 1);
 
@@ -979,10 +950,8 @@ export default class GlazeWMExtension extends Extension {
     if (currentMonNode) {
       const remainingWins = this._tree.getWindows(currentMonNode);
       const nextFocus = remainingWins[0]?.window;
-      if (nextFocus && (typeof nextFocus.is_alive !== "function" || nextFocus.is_alive())) {
-        if (typeof nextFocus.activate === "function") {
-          nextFocus.activate(global.get_current_time());
-        }
+      if (nextFocus && typeof nextFocus.activate === "function") {
+        nextFocus.activate(global.get_current_time());
       }
     }
     // Retile both source workspace and destination workspace

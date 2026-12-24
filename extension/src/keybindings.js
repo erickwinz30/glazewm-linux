@@ -88,8 +88,7 @@ export class KeybindingManager {
         try {
           const fn =
             this._handlers[binding.action] ||
-            this._handlers[binding.schemaKey] ||
-            this._handlers.default;
+            this._handlers[binding.schemaKey];
           if (typeof fn === "function") {
             fn(binding.action);
           }

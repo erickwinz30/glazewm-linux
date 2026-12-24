@@ -61,7 +61,6 @@ export function updateWindowOpacity(windows = [], focusMetaWindow = null, option
 
   for (const mw of windows) {
     if (!mw) continue;
-    if (typeof mw.is_alive === "function" && !mw.is_alive()) continue;
 
     let isFocused = mw === focusMetaWindow;
     if (!isFocused && typeof mw.appears_focused === "function") {

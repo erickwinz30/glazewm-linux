@@ -226,7 +226,6 @@ test("extension.js exports default Extension subclass", () => {
   assert.ok(content.includes("this._signals = []"));
   assert.ok(content.includes("this._trackedWindows = new Map()"));
   assert.ok(content.includes("_trackWindow(metaWindow)"));
-  assert.ok(content.includes("move_frame(true, rect.x, rect.y)"));
   assert.ok(content.includes("resetWindowOpacity"));
 });
 
@@ -281,7 +280,7 @@ test("startup, map and duplicate title notifications coalesce per window", () =>
   actor.emit("notify::mapped");
   global.window_manager.emit("map", actor);
 
-  assert.strictEqual(window.listenerCount("notify::title"), 1);
+  assert.strictEqual(window.listenerCount("notify::title"), 2); // one for pinning, one for tiling
   assert.strictEqual(actor.listenerCount("notify::mapped"), 1);
   assert.strictEqual(glib.sources.size, initialPending + 1);
   glib.runAll();
@@ -290,20 +289,19 @@ test("startup, map and duplicate title notifications coalesce per window", () =>
   assert.strictEqual(extension._floatingWindowIds.has(window.id), true);
 });
 
-test("window-created does not install a PiP watcher; map installs it", () => {
+test("a new window is watched and tracked at map, when its title and type are known", () => {
   const { actors, display, global, glib } = makeHarness();
-  const window = makePip("created-window");
+  const window = makePip("created-window", "");
   const actor = new FakeActor(window, true);
   window.actor = actor;
   actors.push(actor);
-  display.emit("window-created", window);
+  display.emit("window-created", window); // looks like an ordinary window until map
   glib.runAll();
 
-  assert.strictEqual(window.makeAboveCalls, 0);
-  assert.strictEqual(window.stickCalls, 0);
-  assert.strictEqual(window.listenerCount("notify::title"), 0);
+  assert.strictEqual(window.listeners.size, 0);
   assert.strictEqual(actor.listenerCount("notify::mapped"), 0);
 
+  window.title = "Picture in picture";
   global.window_manager.emit("map", actor);
   assert.strictEqual(window.listenerCount("notify::title"), 1);
   assert.strictEqual(actor.listenerCount("notify::mapped"), 1);
@@ -330,19 +328,18 @@ test("map watches only its actor without enumerating all window actors", () => {
   assert.strictEqual(global.getWindowActorsCalls, enumerationCount);
   assert.strictEqual(firstWindow.listenerCount("notify::title"), 2);
   assert.strictEqual(secondWindow.listenerCount("notify::title"), 2);
-  assert.strictEqual(thirdWindow.listenerCount("notify::title"), 1);
+  assert.strictEqual(thirdWindow.listenerCount("notify::title"), 2);
   assert.strictEqual(glib.sources.size, 1);
 });
 
 test("late XWayland title and flag changes still exclude windows from tiling without pinning", () => {
-  const { actors, display, extension, global, glib } = makeHarness();
+  const { actors, extension, global, glib } = makeHarness();
   const titleWindow = new FakeWindow({ id: "xwayland-title", title: "Browser tab", clientType: 1 });
   const titleActor = new FakeActor(titleWindow, true);
   titleWindow.actor = titleActor;
   actors.push(titleActor);
-  display.emit("window-created", titleWindow);
   global.window_manager.emit("map", titleActor);
-  titleWindow.title = "Picture in picture - Google Chrome";
+  titleWindow.title = "Picture in picture";
   titleWindow.emit("notify::title");
   glib.runAll();
 
@@ -350,7 +347,6 @@ test("late XWayland title and flag changes still exclude windows from tiling wit
   const flagActor = new FakeActor(flagWindow, true);
   flagWindow.actor = flagActor;
   actors.push(flagActor);
-  display.emit("window-created", flagWindow);
   global.window_manager.emit("map", flagActor);
   flagWindow.above = true;
   flagWindow.emit("notify::above");
@@ -457,4 +453,30 @@ test("unmanaging releases PiP-owned floating IDs and preserves existing ones", (
   assert.strictEqual(extension._floatingWindowIds.has(owned.id), false);
   assert.strictEqual(extension._floatingWindowIds.has(existing.id), true);
   assert.strictEqual(extension._pipWindows.size, 0);
+});
+
+test("disable drops every window listener once and keeps the layout for the next enable", () => {
+  const window = makePip("kept", "Editor");
+  const { extension } = makeHarness([{ window, mapped: true }]);
+  extension._floatingWindowIds.add(window.id);
+  const tree = extension._tree;
+  const ids = [];
+  const disconnect = window.disconnect.bind(window);
+  window.disconnect = (id) => { ids.push(id); disconnect(id); };
+
+  extension.disable();
+  assert.strictEqual(window.listeners.size, 0);
+  assert.strictEqual(new Set(ids).size, ids.length);
+
+  extension.enable();
+  assert.strictEqual(extension._tree, tree);
+  assert.strictEqual(extension._floatingWindowIds.has(window.id), true);
+});
+
+test("closing a window the user floated forgets it", () => {
+  const window = makePip("floated", "Editor");
+  const { extension } = makeHarness([{ window, mapped: true }]);
+  extension._floatingWindowIds.add(window.id);
+  window.emit("unmanaged");
+  assert.strictEqual(extension._floatingWindowIds.size, 0);
 });

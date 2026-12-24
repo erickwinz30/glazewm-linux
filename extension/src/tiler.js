@@ -34,16 +34,9 @@ export function computeLayout(containerNode, workArea, gapSize = 4) {
       return;
     }
 
-    const tilingChildren = node.children.filter((c) => {
-      if (!c.isTiling()) return false;
-      const mw = c.window;
-      if (mw) {
-        if (typeof mw.is_minimized === "function" && mw.is_minimized()) return false;
-        if (mw.minimized) return false;
-      }
-      return true;
-    });
+    const tilingChildren = node.children.filter((c) => c.isShown());
     if (tilingChildren.length === 0) return;
+    const visibleSize = node.shownSize();
 
     if (tilingChildren.length === 1) {
       const child = tilingChildren[0];
@@ -75,7 +68,7 @@ export function computeLayout(containerNode, workArea, gapSize = 4) {
         if (i === count - 1) {
           childWidth = Math.max(0, availableWidth - allocatedWidth);
         } else {
-          childWidth = Math.round(availableWidth * child.percent);
+          childWidth = Math.round((availableWidth * child.percent) / visibleSize);
           allocatedWidth += childWidth;
         }
 
@@ -99,7 +92,7 @@ export function computeLayout(containerNode, workArea, gapSize = 4) {
         if (i === count - 1) {
           childHeight = Math.max(0, availableHeight - allocatedHeight);
         } else {
-          childHeight = Math.round(availableHeight * child.percent);
+          childHeight = Math.round((availableHeight * child.percent) / visibleSize);
           allocatedHeight += childHeight;
         }
 
@@ -216,30 +209,18 @@ export function resolveWorkspaceIndex(metaWindow, display) {
  */
 export function isPictureInPictureWindow(metaWindow) {
   if (!metaWindow) return false;
+  if (isPictureInPicturePinCandidate(metaWindow)) return true;
 
   const title = typeof metaWindow.get_title === "function"
     ? metaWindow.get_title()
     : metaWindow.title;
 
+  // Never match part of a title: a browser window is named after the page it shows
   if (typeof title === "string") {
     const t = title.trim().toLowerCase();
-    if (
-      t === "picture in picture" ||
-      t === "picture-in-picture" ||
-      t.includes("picture in picture") ||
-      t.includes("picture-in-picture") ||
-      t.endsWith(" - pip") ||
-      t === "pip"
-    ) {
+    if (t.endsWith(" - pip") || t === "pip") {
       return true;
     }
-  }
-
-  const role = typeof metaWindow.get_role === "function"
-    ? metaWindow.get_role()
-    : metaWindow.role;
-  if (typeof role === "string" && role.toLowerCase() === "pictureinpicture") {
-    return true;
   }
 
   const isAbove = typeof metaWindow.is_above === "function"

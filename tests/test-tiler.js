@@ -211,3 +211,30 @@ test("isPictureInPicturePinCandidate requires exact normalized title or role", (
   assert.strictEqual(isPictureInPicturePinCandidate(barePip), false);
   assert.strictEqual(isPictureInPicturePinCandidate(geometryAndFlagsOnly), false);
 });
+
+test("computeLayout gives the room of minimized windows to the others", () => {
+  const tree = new Tree();
+  const row = tree.createNode(null, NODE_TYPES.CON, "row", LAYOUT_TYPES.HSPLIT);
+  const [a, b, c] = ["a", "b", "c"].map((id) => tree.insertWindow(row, id));
+  b.window = { minimized: true };
+  const widths = () => Object.values(computeLayout(row, { x: 0, y: 0, width: 900, height: 600 }, 0)).map((r) => r.width);
+
+  assert.deepStrictEqual(widths(), [450, 450]);
+  b.window = { minimized: false };
+  assert.deepStrictEqual(widths(), [300, 300, 300]);
+  for (const node of [a, b, c]) node.window = { minimized: true };
+  assert.deepStrictEqual(widths(), []);
+});
+
+test("a page that mentions picture in picture is an ordinary window", () => {
+  for (const title of [
+    "How to use Picture in Picture - Google Chrome",
+    "Picture-in-Picture API - MDN — Mozilla Firefox",
+    "Picture in picture - Google Search - Google Chrome",
+  ]) {
+    assert.strictEqual(isPictureInPictureWindow({ get_title: () => title }), false, title);
+  }
+  for (const title of ["Picture in picture", "Picture-in-Picture", "Meeting - PiP", "PiP"]) {
+    assert.strictEqual(isPictureInPictureWindow({ get_title: () => title }), true, title);
+  }
+});

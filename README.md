@@ -60,8 +60,9 @@ make install
 ### Development
 
 ```bash
-make check  # syntax checks
-make test   # unit tests
+make check       # syntax and GNOME API types; npm fetches the type checker once
+make test        # unit tests
+make test-shell  # real windows in an isolated GNOME Shell (needs GTK 4, PyGObject and zip)
 ```
 
 ## Architecture & Features

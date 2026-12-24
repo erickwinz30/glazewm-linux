@@ -119,6 +119,64 @@ export function computeLayout(containerNode, workArea, gapSize = 4) {
   return rects;
 }
 
+export const MIN_FLOATING_WIDTH = 250;
+export const MIN_FLOATING_HEIGHT = 140;
+const FLOATING_SNAP_DISTANCE = 15;
+
+/**
+ * Resizes a floating window rect by a fraction of the monitor workarea.
+ * Matches GlazeWM: shrink is refused when it would go below the minimum size.
+ */
+export function resizeFloatingRect(rect, delta, isWidth, workArea) {
+  const base = isWidth ? workArea.width : workArea.height;
+  const amount = Math.round(base * delta);
+  const width = isWidth ? rect.width + amount : rect.width;
+  const height = isWidth ? rect.height : rect.height + amount;
+
+  if (amount < 0 && (width < MIN_FLOATING_WIDTH || height < MIN_FLOATING_HEIGHT)) {
+    return { x: rect.x, y: rect.y, width: rect.width, height: rect.height };
+  }
+
+  return { x: rect.x, y: rect.y, width, height };
+}
+
+/**
+ * Moves a floating window rect in a direction, snapping to workarea edges.
+ * Step size shrinks as the window grows, like GlazeWM's floating move.
+ */
+export function moveFloatingRect(rect, direction, workArea) {
+  const isHorizontal = direction === "left" || direction === "right";
+  const sign = direction === "left" || direction === "up" ? -1 : 1;
+  const areaStart = isHorizontal ? workArea.x : workArea.y;
+  const areaLength = isHorizontal ? workArea.width : workArea.height;
+  const winStart = isHorizontal ? rect.x : rect.y;
+  const winLength = isHorizontal ? rect.width : rect.height;
+  const areaEnd = areaStart + areaLength;
+  const remaining = Math.max(0, areaLength - winLength);
+  const step = Math.max(16, Math.round(remaining / 4));
+
+  let start = winStart + sign * step;
+  if (sign < 0 && start - FLOATING_SNAP_DISTANCE < areaStart) {
+    start = areaStart;
+  } else if (sign > 0 && start + winLength + FLOATING_SNAP_DISTANCE > areaEnd) {
+    start = areaEnd - winLength;
+  }
+  start = Math.max(areaStart, Math.min(areaEnd - winLength, start));
+
+  const result = {
+    x: rect.x,
+    y: rect.y,
+    width: rect.width,
+    height: rect.height,
+  };
+  if (isHorizontal) {
+    result.x = start;
+  } else {
+    result.y = start;
+  }
+  return result;
+}
+
 /**
  * Resolves active monitor index for a MetaWindow.
  */

@@ -22,6 +22,8 @@ import {
   resolveWorkspaceIndex,
   isWindowTileable,
   isPictureInPictureWindow,
+  resizeFloatingRect,
+  moveFloatingRect,
 } from "./src/tiler.js";
 import {
   updateWindowOpacity,
@@ -576,10 +578,10 @@ export default class GlazeWMExtension extends Extension {
     return {
       "focus-left": () => this._directionalFocus(-1),
       "focus-right": () => this._directionalFocus(1),
-      "swap-left": () => this._directionalSwap(-1),
-      "swap-right": () => this._directionalSwap(1),
-      "swap-up": () => this._directionalSwap(-1),
-      "swap-down": () => this._directionalSwap(1),
+      "swap-left": () => this._directionalSwap("left"),
+      "swap-right": () => this._directionalSwap("right"),
+      "swap-up": () => this._directionalSwap("up"),
+      "swap-down": () => this._directionalSwap("down"),
 
       "resize-width-grow": () => this._resizeFocused(0.05, true),
       "resize-width-shrink": () => this._resizeFocused(-0.05, true),
@@ -627,12 +629,18 @@ export default class GlazeWMExtension extends Extension {
   }
 
   _directionalSwap(direction) {
+    const mw = global.display?.focus_window;
+    if (mw && this._floatingWindowIds.has(String(mw.get_id()))) {
+      this._moveFloatingWindow(mw, direction);
+      return;
+    }
+
     const node = this._getFocusedNode();
     if (!node || !node.parent) return;
 
     const siblings = node.parent.children;
     const idx = siblings.indexOf(node);
-    const targetIdx = idx + direction;
+    const targetIdx = idx + (direction === "left" || direction === "up" ? -1 : 1);
 
     if (targetIdx >= 0 && targetIdx < siblings.length) {
       const target = siblings[targetIdx];
@@ -641,7 +649,48 @@ export default class GlazeWMExtension extends Extension {
     }
   }
 
+  _moveFloatingWindow(mw, direction) {
+    if (typeof mw.get_frame_rect !== "function") return;
+    const rect = mw.get_frame_rect();
+    if (!rect || rect.width <= 0 || rect.height <= 0) return;
+
+    const wsIdx = resolveWorkspaceIndex(mw, global.display);
+    const monIdx = resolveMonitorForWindow(mw, global.display);
+    const next = moveFloatingRect(rect, direction, this._getWorkArea(wsIdx, monIdx));
+
+    try {
+      if (typeof mw.move_frame === "function") {
+        mw.move_frame(true, next.x, next.y);
+      }
+    } catch (err) {}
+  }
+
+  _resizeFloatingWindow(mw, delta, isWidth) {
+    if (typeof mw.get_frame_rect !== "function") return;
+    const rect = mw.get_frame_rect();
+    if (!rect || rect.width <= 0 || rect.height <= 0) return;
+
+    const wsIdx = resolveWorkspaceIndex(mw, global.display);
+    const monIdx = resolveMonitorForWindow(mw, global.display);
+    const next = resizeFloatingRect(rect, delta, isWidth, this._getWorkArea(wsIdx, monIdx));
+
+    try {
+      if (typeof mw.move_frame === "function") {
+        mw.move_frame(true, next.x, next.y);
+      }
+      if (typeof mw.move_resize_frame === "function") {
+        mw.move_resize_frame(true, next.x, next.y, next.width, next.height);
+      }
+    } catch (err) {}
+  }
+
   _resizeFocused(delta, isWidth) {
+    const mw = global.display?.focus_window;
+    if (mw && this._floatingWindowIds.has(String(mw.get_id()))) {
+      this._resizeFloatingWindow(mw, delta, isWidth);
+      return;
+    }
+
     const node = this._getFocusedNode();
     if (!node) return;
 

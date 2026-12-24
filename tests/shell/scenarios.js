@@ -1,7 +1,8 @@
 // One entry per behaviour. Run all with `make test-shell`, one with `tests/shell/run.sh <name>`.
+import Gio from "gi://Gio";
 import GLib from "gi://GLib";
 import {
-  check, close, drag, extension, focus, goTo, opacity, open, press, rect, row, settle, start, stop, tell, win,
+  check, close, drag, extension, focus, goTo, hold, opacity, open, press, rect, row, settle, start, stop, tell, win, windows,
 } from "./harness.js";
 
 const scenarios = {
@@ -126,6 +127,16 @@ const scenarios = {
     await check("and goes back to a tile", () => row("A", "B"), "B 50 | A 50");
     await open("C", { maximized: true });
     await check("a window that opens maximized is tiled", () => row("A", "B", "C"), "B 33 | C 33 | A 33");
+    await goTo("C");
+    await tell("maximize", "C");
+    await check("a client maximized after tiling stays maximized", () => win("C").is_maximized(), true);
+    await press("alt", "shift", "space");
+    await check("floating a focused maximized client unmaximizes and centers it", () => [
+      win("C").is_maximized(),
+      rect("C"),
+      focus(),
+      row("A", "B"),
+    ], [false, "224,118 832x516", "C", "B 50 | A 50"]);
   },
 
   async fullscreen() {
@@ -135,6 +146,212 @@ const scenarios = {
     await close("B");
     await tell("unfullscreen", "C");
     await check("leaving fullscreen fits the current layout", () => row("A", "C"), "A 50 | C 50");
+  },
+
+  async shortcuts() {
+    const wm = new Gio.Settings({ schema_id: "org.gnome.desktop.wm.keybindings" });
+    wm.set_value("toggle-fullscreen", new GLib.Variant("as", []));
+    wm.set_value("move-to-workspace-2", new GLib.Variant("as", []));
+    await settle();
+
+    await open("A");
+    await open("B");
+    await goTo("B");
+    await press("alt", "f");
+    await check("Alt+F makes the focused window fullscreen", () => win("B").is_fullscreen(), true);
+    await press("alt", "f");
+    await check("Alt+F leaves fullscreen again", () => win("B").is_fullscreen(), false);
+    await press("alt", "shift", "2");
+    await check("Alt+Shift+2 moves the focused window and follows it", () => [
+      global.workspace_manager.get_active_workspace_index(),
+      win("B").get_workspace().index(),
+      focus(),
+      row("B"),
+    ], [1, 1, "B", "B 100"]);
+    await press("alt", "1");
+    await check("the source workspace still fills its monitor", () => [focus(), row("A")], ["A", "A 100"]);
+
+    await press("alt", "2");
+    await goTo("B");
+    await press("alt", "shift", "space");
+    await check("B is floating", () => extension._floatingWindowIds.has(String(win("B").get_id())), true);
+    const floatingRect = rect("B");
+    await press("alt", "shift", "1");
+    await check("moving a floating window back follows it without tiling it", () => [
+      global.workspace_manager.get_active_workspace_index(),
+      win("B").get_workspace().index(),
+      focus(),
+      extension._floatingWindowIds.has(String(win("B").get_id())),
+      Boolean(extension._tree.findNodeByWindowId(String(win("B").get_id()))),
+      rect("B"),
+      row("A"),
+    ], [0, 0, "B", true, false, floatingRect, "A 100"]);
+
+    wm.set_value("toggle-fullscreen", new GLib.Variant("as", ["<Alt>f"]));
+    wm.set_value("move-to-workspace-2", new GLib.Variant("as", ["<Alt><Shift>2"]));
+    await settle();
+    await press("alt", "f");
+    await check("Alt+F toggles fullscreen with both bindings present", () => win("B").is_fullscreen(), true);
+    await press("alt", "f");
+    await check("Alt+F toggles it back with both bindings present", () => win("B").is_fullscreen(), false);
+    await press("alt", "shift", "2");
+    await check("Alt+Shift+2 still moves and focuses the window", () => [
+      global.workspace_manager.get_active_workspace_index(),
+      win("B").get_workspace().index(),
+      focus(),
+      extension._floatingWindowIds.has(String(win("B").get_id())),
+    ], [1, 1, "B", true]);
+
+    await press("alt", "1");
+    await goTo("A");
+    extension.disable();
+    await settle();
+    await press("alt", "f");
+    await check("GNOME's fullscreen binding works while GlazeWM is disabled", () => win("A").is_fullscreen(), true);
+    await press("alt", "f");
+    await check("and toggles back while GlazeWM is disabled", () => win("A").is_fullscreen(), false);
+    await press("alt", "shift", "2");
+    await check("GNOME's move binding works while GlazeWM is disabled", () => [
+      global.workspace_manager.get_active_workspace_index(),
+      win("A").get_workspace().index(),
+      focus(),
+    ], [1, 1, "A"]);
+  },
+
+  async holdKeys() {
+    new Gio.Settings({ schema_id: "org.gnome.desktop.wm.keybindings" })
+      .set_value("close", new GLib.Variant("as", []));
+    await settle();
+    for (const name of ["A", "B", "C"]) await open(name);
+    await goTo("B");
+    const share = (title) => {
+      const area = global.workspace_manager.get_active_workspace().get_work_area_for_monitor(win(title).get_monitor());
+      return win(title).get_frame_rect().width / (area.width - 4 * 4);
+    };
+    const before = share("B");
+    await hold(1200, "alt", "p");
+    await check("holding Alt+P repeats the resize", () => share("B") - before > 0.07, true);
+    await hold(1200, "alt", "shift", "q");
+    await check("holding Alt+Shift+Q closes only the focused window", () => [
+      Boolean(win("B")),
+      windows().length,
+    ], [false, 2]);
+    const next = focus();
+    await press("alt", "shift", "q");
+    await check("a fresh press closes one more window", () => [Boolean(win(next)), windows().length], [false, 1]);
+  },
+
+  async sharedMonitor() {
+    new Gio.Settings({ schema_id: "org.gnome.mutter" })
+      .set_value("workspaces-only-on-primary", new GLib.Variant("b", true));
+    await settle();
+
+    await open("A");
+    await open("B");
+    win("A").move_to_monitor(1);
+    await settle();
+    win("B").move_to_monitor(1);
+    await settle();
+    await check("windows on the shared monitor report sticky", () => [
+      win("A").get_monitor(), win("B").get_monitor(),
+      win("A").is_on_all_workspaces(), win("B").is_on_all_workspaces(),
+    ], [1, 1, true, true]);
+
+    const node = (title) => extension._tree.findNodeByWindowId(String(win(title).get_id()));
+    const parent = node("A")?.parent;
+    const state = () => {
+      const a = node("A");
+      const b = node("B");
+      if (!a || !b) return null;
+      return [
+        rect("A"), rect("B"), row("A", "B"),
+        Math.round(a.percent * 100), Math.round(b.percent * 100),
+        a.parent === parent && b.parent === parent,
+        a.parent.children.indexOf(a) < a.parent.children.indexOf(b),
+      ];
+    };
+    const area = global.workspace_manager.get_active_workspace().get_work_area_for_monitor(1);
+    const usable = area.width - 3 * 4;
+    const left = Math.round(usable * 0.5);
+    const right = usable - left;
+    await check("both tile on the shared monitor", () => [
+      global.workspace_manager.get_active_workspace_index(),
+      row("A", "B"),
+      rect("A"), rect("B"),
+      Math.round(node("A")?.percent * 100), Math.round(node("B")?.percent * 100),
+      node("A")?.parent?.id,
+      node("B")?.parent === node("A")?.parent,
+      node("A")?.parent?.parent?.id,
+    ], [
+      0, "A 50 | B 50",
+      `${area.x + 4},${area.y + 4} ${left}x${area.height - 8}`,
+      `${area.x + 4 + left + 4},${area.y + 4} ${right}x${area.height - 8}`,
+      50, 50, "mon-1", true, "ws-0",
+    ]);
+
+    await goTo("A");
+    await press("alt", "p");
+    await check("the shared row resizes to an unequal split", () => [
+      row("A", "B"),
+      Math.round(node("A")?.percent * 100),
+      Math.round(node("B")?.percent * 100),
+    ], ["A 55 | B 45", 55, 45]);
+    await press("alt", "shift", "l");
+    await check("the shared row swaps windows", () => row("A", "B"), "B 55 | A 45");
+
+    const edited = state();
+    await press("alt", "2");
+    await check("shared layout survives switching to workspace 2", () => [
+      global.workspace_manager.get_active_workspace_index(),
+      state(),
+    ], [1, edited]);
+    await press("alt", "1");
+    await check("shared layout survives switching back to workspace 1", () => [
+      global.workspace_manager.get_active_workspace_index(),
+      state(),
+    ], [0, edited]);
+
+    await open("Base");
+    await open("Pin");
+    win("Pin").stick();
+    await open("Picture in picture", { w: 320, h: 180 });
+    await press("alt", "2");
+    await press("alt", "1");
+    await check("a pinned window and a real PiP occupy no tiles on the primary", () => [
+      row("Base"),
+      Boolean(extension._tree.findNodeByWindowId(String(win("Base").get_id()))),
+      Boolean(extension._tree.findNodeByWindowId(String(win("Pin").get_id()))),
+      Boolean(extension._tree.findNodeByWindowId(String(win("Picture in picture").get_id()))),
+      win("Pin").is_on_all_workspaces(),
+      win("Picture in picture").is_above(),
+      win("Picture in picture").is_on_all_workspaces(),
+    ], ["Base 100", true, false, false, true, true, true]);
+
+    win("Pin").move_to_monitor(1);
+    await check("the pinned window gets a tile on the shared monitor", () => [
+      win("Pin").get_monitor(),
+      Boolean(extension._tree.findNodeByWindowId(String(win("Pin").get_id()))),
+      !row("A", "B", "Pin").startsWith("not a full row"),
+    ], [1, true, true]);
+    win("Pin").move_frame(true, 50, 50); // GNOME drops the pin here, so it is an ordinary window again
+    await check("back on the primary it joins the row there", () => [
+      win("Pin").is_on_all_workspaces(),
+      row("Base", "Pin"),
+    ], [false, "Base 50 | Pin 50"]);
+
+    await close("A");
+    await check("the remaining window on the shared monitor fills it", () => row("B"), "B 100");
+  },
+
+  async workspaceTen() {
+    new Gio.Settings({ schema_id: "org.gnome.desktop.wm.preferences" })
+      .set_int("num-workspaces", 10);
+    await check("the shell has ten workspaces", () => global.workspace_manager.get_n_workspaces(), 10);
+    global.workspace_manager.get_workspace_by_index(9).activate(global.get_current_time());
+    await check("workspace 10 is active", () => global.workspace_manager.get_active_workspace_index(), 9);
+    await open("A");
+    await open("B");
+    await check("workspace 10 tiles a full row", () => row("A", "B"), "A 50 | B 50");
   },
 
   async pip() {

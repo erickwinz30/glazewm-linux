@@ -226,6 +226,44 @@ test("computeLayout gives the room of minimized windows to the others", () => {
   assert.deepStrictEqual(widths(), []);
 });
 
+test("monitor-imposed stickiness does not hide windows on a shared monitor", () => {
+  const makeWindow = (overrides = {}) => ({
+    is_override_redirect: () => false,
+    get_window_type: () => 0,
+    get_transient_for: () => null,
+    get_title: () => "Editor",
+    is_above: () => false,
+    is_on_all_workspaces: () => true,
+    is_always_on_all_workspaces: () => false,
+    is_skip_taskbar: () => false,
+    get_frame_rect: () => ({ width: 800, height: 600 }),
+    ...overrides,
+  });
+
+  const normal = makeWindow();
+  const calculator = makeWindow({
+    get_title: () => "Calculator",
+    is_above: () => true,
+    get_frame_rect: () => ({ width: 320, height: 180 }),
+  });
+  const alwaysSticky = makeWindow({ is_always_on_all_workspaces: () => true });
+  const titlePip = makeWindow({ get_title: () => "Picture-in-Picture" });
+  const rolePip = makeWindow({ get_title: () => "Video", get_role: () => "PictureInPicture" });
+  const transient = makeWindow({ get_transient_for: () => ({}) });
+  const skipTaskbar = makeWindow({ is_skip_taskbar: () => true });
+
+  assert.strictEqual(isWindowTileable(normal), false);
+  assert.strictEqual(isWindowTileable(normal, true), true);
+  assert.strictEqual(isPictureInPictureWindow(calculator), true);
+  assert.strictEqual(isPictureInPictureWindow(calculator, true), false);
+  assert.strictEqual(isWindowTileable(calculator), false);
+  assert.strictEqual(isWindowTileable(calculator, true), true);
+  for (const excluded of [alwaysSticky, titlePip, rolePip, transient, skipTaskbar]) {
+    assert.strictEqual(isWindowTileable(excluded, false), false);
+    assert.strictEqual(isWindowTileable(excluded, true), false);
+  }
+});
+
 test("a page that mentions picture in picture is an ordinary window", () => {
   for (const title of [
     "How to use Picture in Picture - Google Chrome",

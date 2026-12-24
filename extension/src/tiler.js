@@ -207,7 +207,7 @@ export function resolveWorkspaceIndex(metaWindow, display) {
 /**
  * Detects windows that should be excluded from tiling as Picture-in-Picture.
  */
-export function isPictureInPictureWindow(metaWindow) {
+export function isPictureInPictureWindow(metaWindow, monitorSticky = false) {
   if (!metaWindow) return false;
   if (isPictureInPicturePinCandidate(metaWindow)) return true;
 
@@ -226,9 +226,10 @@ export function isPictureInPictureWindow(metaWindow) {
   const isAbove = typeof metaWindow.is_above === "function"
     ? metaWindow.is_above()
     : Boolean(metaWindow.above);
-  const isAllWorkspaces = typeof metaWindow.is_on_all_workspaces === "function"
-    ? metaWindow.is_on_all_workspaces()
-    : Boolean(metaWindow.on_all_workspaces);
+  const isAllWorkspaces = monitorSticky ? false
+    : typeof metaWindow.is_on_all_workspaces === "function"
+      ? metaWindow.is_on_all_workspaces()
+      : Boolean(metaWindow.on_all_workspaces);
 
   if (isAbove && isAllWorkspaces) {
     if (typeof metaWindow.get_frame_rect === "function") {
@@ -269,7 +270,7 @@ export function isPictureInPicturePinCandidate(metaWindow) {
 /**
  * Checks whether a MetaWindow is eligible for tiling management.
  */
-export function isWindowTileable(metaWindow) {
+export function isWindowTileable(metaWindow, monitorSticky = false) {
   if (!metaWindow) return false;
   if (typeof metaWindow.is_override_redirect === "function" && metaWindow.is_override_redirect()) {
     return false;
@@ -293,12 +294,12 @@ export function isWindowTileable(metaWindow) {
     return false;
   }
   // Exclude Picture-in-Picture windows
-  if (isPictureInPictureWindow(metaWindow)) {
+  if (isPictureInPictureWindow(metaWindow, monitorSticky)) {
     return false;
   }
 
   // Exclude sticky windows (all-workspace pinned windows, widgets)
-  if (typeof metaWindow.is_on_all_workspaces === "function" && metaWindow.is_on_all_workspaces()) {
+  if (!monitorSticky && typeof metaWindow.is_on_all_workspaces === "function" && metaWindow.is_on_all_workspaces()) {
     return false;
   }
   if (typeof metaWindow.is_always_on_all_workspaces === "function" && metaWindow.is_always_on_all_workspaces()) {

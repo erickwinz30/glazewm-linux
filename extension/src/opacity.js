@@ -1,6 +1,6 @@
 /**
  * Window Opacity Controller for GlazeWM GNOME Extension.
- * Handles unfocused window opacity (80% / 204) and Wayland surface translucency.
+ * Handles unfocused window opacity (92% / 235) and Wayland surface translucency.
  */
 
 /**

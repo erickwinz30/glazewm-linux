@@ -6,6 +6,7 @@ import {
   isPictureInPicturePinCandidate,
   isPictureInPictureWindow,
   isWindowTileable,
+  resolveMonitorForWindow,
 } from "../extension/src/tiler.js";
 
 const extensionSource = fs.readFileSync(new URL("../extension/extension.js", import.meta.url), "utf8")
@@ -55,12 +56,13 @@ class FakeActor extends SignalSource {
 class FakeWindow extends SignalSource {
   constructor(options) {
     super();
-    const { id, title, above = false, sticky = false } = options;
+    const { id, title, above = false, sticky = false, monitor = 0 } = options;
     this.id = String(id);
     this.title = title;
     this.clientType = Object.hasOwn(options, "clientType") ? options.clientType : 0;
     this.above = above;
     this.onAllWorkspaces = sticky;
+    this.monitor = monitor;
     this.makeAboveCalls = 0;
     this.stickCalls = 0;
     this.actor = null;
@@ -76,7 +78,7 @@ class FakeWindow extends SignalSource {
   get_compositor_private() { return this.actor; }
   get_frame_rect() { return this.frameRect; }
   get_workspace() { return { index: () => 0 }; }
-  get_monitor() { return 0; }
+  get_monitor() { return this.monitor; }
   is_alive() { return true; }
   is_override_redirect() { return false; }
   is_above() { return this.above; }
@@ -134,8 +136,9 @@ class FakeGLib {
   }
 }
 
-function makeHarness(windows = []) {
+function makeHarness(windows = [], { sharing = false, primaryMonitor = 0, computeLayout = () => ({}) } = {}) {
   const glib = new FakeGLib();
+  const metaPrefs = { sharing };
   const actors = windows.map(({ window, mapped }) => {
     const actor = new FakeActor(window, mapped);
     window.actor = actor;
@@ -152,7 +155,7 @@ function makeHarness(windows = []) {
   display.get_workspace_manager = () => workspaceManager;
   display.get_tab_list = () => [];
   display.get_n_monitors = () => 1;
-  display.get_primary_monitor = () => 0;
+  display.get_primary_monitor = () => primaryMonitor;
   display.focus_window = null;
 
   const settings = new SignalSource();
@@ -184,7 +187,13 @@ function makeHarness(windows = []) {
       getSettings() { return settings; }
     },
     Main: main,
-    Meta: { WindowClientType: { WAYLAND: 0 }, TabList: { NORMAL: 0 } },
+    Meta: {
+      WindowClientType: { WAYLAND: 0 },
+      TabList: { NORMAL: 0 },
+      KeyBindingFlags: { IGNORE_AUTOREPEAT: 4 },
+      MaximizeFlags: { BOTH: 4 },
+      prefs_get_workspaces_only_on_primary: () => metaPrefs.sharing,
+    },
     Shell: { ActionMode: { NORMAL: 1, OVERVIEW: 2 } },
     GLib: glib,
     Tree: FakeTree,
@@ -192,8 +201,8 @@ function makeHarness(windows = []) {
     LAYOUT_TYPES: { HSPLIT: "hsplit", VSPLIT: "vsplit" },
     resizeTilingNode() {},
     findContainerToResize() { return null; },
-    computeLayout() { return {}; },
-    resolveMonitorForWindow() { return 0; },
+    computeLayout,
+    resolveMonitorForWindow,
     resolveWorkspaceIndex() { return 0; },
     isPictureInPicturePinCandidate,
     isWindowTileable,
@@ -209,7 +218,7 @@ function makeHarness(windows = []) {
   vm.runInNewContext(extensionSource, context);
   const extension = new context.GlazeWMExtension();
   extension.enable();
-  return { extension, actors, display, global: globalObject, glib };
+  return { extension, actors, display, global: globalObject, glib, metaPrefs };
 }
 
 function makePip(id, title = "Picture in picture", flags = {}) {
@@ -363,6 +372,49 @@ test("late XWayland title and flag changes still exclude windows from tiling wit
   assert.strictEqual(flagWindow.stickCalls, 0);
 });
 
+test("late above on a shared monitor window does not make it PiP", () => {
+  const cases = [
+    { sharing: true, primaryMonitor: 0, monitor: 1, shared: true },
+    { sharing: true, primaryMonitor: 1, monitor: 0, shared: true },
+    { sharing: true, primaryMonitor: 0, monitor: 0, shared: false },
+    { sharing: true, primaryMonitor: 1, monitor: 1, shared: false },
+    { sharing: false, primaryMonitor: 0, monitor: 1, shared: false },
+  ];
+  for (const { sharing, primaryMonitor, monitor, shared } of cases) {
+    const window = new FakeWindow({
+      id: `late-above-${primaryMonitor}-${monitor}-${sharing}`,
+      title: "Calculator",
+      monitor,
+    });
+    const harness = makeHarness([], { primaryMonitor });
+    const actor = new FakeActor(window, true);
+    window.actor = actor;
+    harness.actors.push(actor);
+    harness.global.window_manager.emit("map", actor);
+    harness.glib.runAll();
+
+    window.onAllWorkspaces = true;
+    harness.metaPrefs.sharing = sharing;
+    window.above = true;
+    window.emit("notify::above");
+
+    assert.strictEqual(
+      harness.extension._floatingWindowIds.has(window.id),
+      !shared,
+      JSON.stringify({ sharing, primaryMonitor, monitor })
+    );
+  }
+});
+
+test("a window still pinned when it returns from a shared monitor gives up its tile", () => {
+  const window = new FakeWindow({ id: "returning-pin", title: "Editor", sticky: true, monitor: 1, frameRect: { width: 800, height: 600 } });
+  const { extension, display } = makeHarness([{ window, mapped: true }], { sharing: true });
+  const node = useTiledTree(extension, window);
+  window.monitor = 0;
+  display.emit("window-entered-monitor", 0, window); // the only signal: its sticky bit does not change
+  assert.strictEqual(node.parent, null);
+});
+
 test("unmapped startup actor pins after mapped notification alone", () => {
   const window = makePip("inactive-workspace");
   const { actors, glib } = makeHarness([{ window, mapped: false }]);
@@ -479,4 +531,125 @@ test("closing a window the user floated forgets it", () => {
   extension._floatingWindowIds.add(window.id);
   window.emit("unmanaged");
   assert.strictEqual(extension._floatingWindowIds.size, 0);
+});
+
+function makeMaximizeWindow(id, { legacy, maxH = false, maxV = false, isMaximized } = {}) {
+  const window = new FakeWindow({ id, title: "Max", frameRect: { width: 360, height: 240 } });
+  window.maximized_horizontally = maxH;
+  window.maximized_vertically = maxV;
+  window.unmaximizeCalls = [];
+  window.placements = [];
+  window.moveCalls = [];
+  if (!legacy) window.is_maximized = isMaximized ?? (() => window.maximized_horizontally && window.maximized_vertically);
+  window.unmaximize = (...args) => {
+    window.unmaximizeCalls.push(args);
+    if (legacy && (args.length !== 1 || args[0] !== 4)) throw new TypeError("legacy unmaximize needs directions");
+    if (!legacy && args.length !== 0) throw new TypeError("modern unmaximize takes no arguments");
+  };
+  window.move_resize_frame = (...args) => { window.placements.push(args); };
+  window.move_frame = (...args) => { window.moveCalls.push(args); };
+  return window;
+}
+
+function useTiledTree(extension, window) {
+  const winId = String(window.get_id());
+  const winNode = {
+    type: "window", id: winId, window, tiled: false, parent: null, children: [],
+    isShown: () => true,
+  };
+  const monNode = {
+    type: "monitor", id: "mon-0", children: [winNode],
+    contains: (node) => node === winNode,
+  };
+  winNode.parent = monNode;
+  const wsNode = { type: "workspace", id: "ws-0", children: [monNode] };
+  extension._tree = {
+    root: { type: "root", children: [wsNode] },
+    findNode(fn) { return fn(wsNode) ? wsNode : null; },
+    findNodeByWindowId(id) { return id === winId ? winNode : null; },
+    getWindows() { return [winNode]; },
+    removeNode(node) { node.parent = null; },
+    insertWindow() { throw new Error("unexpected insert"); },
+    createNode() { throw new Error("unexpected create"); },
+  };
+  return winNode;
+}
+
+test("tiling uses the version-appropriate unmaximize for either maximized axis", () => {
+  for (const legacy of [true, false]) {
+    for (const [maxH, maxV] of [[true, false], [false, true], [true, true]]) {
+      const window = makeMaximizeWindow(`tile-${legacy}-${maxH}-${maxV}`, { legacy, maxH, maxV });
+      const harness = makeHarness([{ window, mapped: true }], {
+        computeLayout: () => ({ [window.id]: { x: 4, y: 36, width: 800, height: 600 } }),
+      });
+      const winNode = useTiledTree(harness.extension, window);
+
+      harness.extension._tileWorkspace(0);
+
+      assert.deepStrictEqual(window.unmaximizeCalls, [legacy ? [4] : []], JSON.stringify({ legacy, maxH, maxV }));
+      assert.deepStrictEqual(window.placements, [[true, 4, 36, 800, 600]]);
+      assert.strictEqual(winNode.tiled, true);
+      assert.strictEqual(harness.extension._unmaximizing.has(window.id), true);
+
+      window.emit("position-changed");
+      assert.strictEqual(harness.extension._unmaximizing.has(window.id), false);
+
+      window.maximized_horizontally = true;
+      window.maximized_vertically = true;
+      harness.extension._tileWorkspace(0);
+      assert.strictEqual(window.unmaximizeCalls.length, 1);
+      assert.strictEqual(window.placements.length, 1);
+    }
+  }
+});
+
+test("tiling leaves unmaximized and later user-maximized tiles alone", () => {
+  for (const legacy of [true, false]) {
+    const plain = makeMaximizeWindow(`plain-${legacy}`, { legacy });
+    const plainHarness = makeHarness([{ window: plain, mapped: true }], {
+      computeLayout: () => ({ [plain.id]: { x: 4, y: 36, width: 800, height: 600 } }),
+    });
+    useTiledTree(plainHarness.extension, plain);
+    plainHarness.extension._tileWorkspace(0);
+
+    assert.deepStrictEqual(plain.unmaximizeCalls, []);
+    assert.deepStrictEqual(plain.placements, [[true, 4, 36, 800, 600]]);
+    assert.strictEqual(plainHarness.extension._unmaximizing.has(plain.id), false);
+
+    const later = makeMaximizeWindow(`later-${legacy}`, { legacy });
+    const laterHarness = makeHarness([{ window: later, mapped: true }], {
+      computeLayout: () => ({ [later.id]: { x: 4, y: 36, width: 800, height: 600 } }),
+    });
+    const node = useTiledTree(laterHarness.extension, later);
+    laterHarness.extension._tileWorkspace(0);
+    later.maximized_horizontally = true;
+    later.maximized_vertically = true;
+    laterHarness.extension._tileWorkspace(0);
+
+    assert.deepStrictEqual(later.unmaximizeCalls, []);
+    assert.strictEqual(later.placements.length, 1);
+    assert.strictEqual(node.tiled, true);
+  }
+});
+
+test("floating unmaximizes only a fully maximized window with the right signature", () => {
+  const cases = [
+    { legacy: true, maxH: true, maxV: true, isMaximized: undefined, want: [[4]] },
+    { legacy: false, maxH: true, maxV: true, isMaximized: undefined, want: [[]] },
+    { legacy: true, maxH: true, maxV: false, isMaximized: undefined, want: [] },
+    { legacy: false, maxH: true, maxV: false, isMaximized: () => true, want: [] },
+  ];
+  for (const { legacy, maxH, maxV, isMaximized, want } of cases) {
+    const window = makeMaximizeWindow(`float-${legacy}-${maxH}-${maxV}`, { legacy, maxH, maxV, isMaximized });
+    const { extension, display } = makeHarness([{ window, mapped: true }]);
+    extension._tree.findNodeByWindowId = (id) => (id === window.id ? { type: "window", id } : null);
+    display.focus_window = window;
+
+    extension._toggleFloatingFocused();
+
+    assert.deepStrictEqual(window.unmaximizeCalls, want, JSON.stringify({ legacy, maxH, maxV }));
+    assert.deepStrictEqual(window.moveCalls, [[true, 410, 165]]);
+    assert.deepStrictEqual(window.placements, [[true, 410, 165, 1100, 750]]);
+    assert.strictEqual(extension._floatingWindowIds.has(window.id), true);
+  }
 });

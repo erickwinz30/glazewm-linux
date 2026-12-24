@@ -8,7 +8,7 @@ import { sleep } from "resource:///org/gnome/shell/ui/scripting.js";
 
 const GAP = 4;
 const CLIENT = GLib.filename_from_uri(import.meta.url.replace("harness.js", "client.py"))[0];
-const EVDEV = { alt: 56, shift: 42, super: 125, 1: 2, 2: 3, j: 36, l: 38, p: 25, u: 22, v: 47, space: 57 };
+const EVDEV = { alt: 56, shift: 42, super: 125, 1: 2, 2: 3, j: 36, l: 38, p: 25, u: 22, v: 47, space: 57, f: 33, q: 16 };
 const { PRESSED: KEY_DOWN, RELEASED: KEY_UP } = Clutter.KeyState;
 const { PRESSED: BUTTON_DOWN, RELEASED: BUTTON_UP } = Clutter.ButtonState;
 const now = () => GLib.get_monotonic_time();
@@ -118,12 +118,19 @@ export async function goTo(title) {
   await settle();
 }
 
-export async function press(...keys) {
-  for (const key of keys) keyboard.notify_key(now(), EVDEV[key], KEY_DOWN);
-  await sleep(50);
-  for (const key of keys.reverse()) keyboard.notify_key(now(), EVDEV[key], KEY_UP);
+export async function hold(ms, ...keys) {
+  try {
+    for (const key of keys) keyboard.notify_key(now(), EVDEV[key], KEY_DOWN);
+    await sleep(ms);
+  } finally {
+    for (const key of [...keys].reverse()) keyboard.notify_key(now(), EVDEV[key], KEY_UP);
+  }
   await sleep(50);
   await settle();
+}
+
+export async function press(...keys) {
+  await hold(50, ...keys);
 }
 
 /** Super+drag: button 1 moves the window under the pointer, button 2 resizes it. */

@@ -76,7 +76,7 @@
       <default>[]</default>
       <summary>Toggle tiling enabled</summary>
     </key>
-    <key name="toggle-fullscreen" type="as">
+    <key name="glazewm-toggle-fullscreen" type="as">
       <default>['&lt;Alt&gt;f']</default>
       <summary>Toggle fullscreen mode</summary>
     </key>
@@ -127,41 +127,41 @@
       <summary>Switch to workspace 9</summary>
     </key>
 
-    <key name="move-to-workspace-1" type="as">
+    <key name="glazewm-move-to-workspace-1" type="as">
       <default>['&lt;Alt&gt;&lt;Shift&gt;1']</default>
-      <summary>Move window to workspace 1</summary>
+      <summary>Move window to workspace 1 and follow it</summary>
     </key>
-    <key name="move-to-workspace-2" type="as">
+    <key name="glazewm-move-to-workspace-2" type="as">
       <default>['&lt;Alt&gt;&lt;Shift&gt;2']</default>
-      <summary>Move window to workspace 2</summary>
+      <summary>Move window to workspace 2 and follow it</summary>
     </key>
-    <key name="move-to-workspace-3" type="as">
+    <key name="glazewm-move-to-workspace-3" type="as">
       <default>['&lt;Alt&gt;&lt;Shift&gt;3']</default>
-      <summary>Move window to workspace 3</summary>
+      <summary>Move window to workspace 3 and follow it</summary>
     </key>
-    <key name="move-to-workspace-4" type="as">
+    <key name="glazewm-move-to-workspace-4" type="as">
       <default>['&lt;Alt&gt;&lt;Shift&gt;4']</default>
-      <summary>Move window to workspace 4</summary>
+      <summary>Move window to workspace 4 and follow it</summary>
     </key>
-    <key name="move-to-workspace-5" type="as">
+    <key name="glazewm-move-to-workspace-5" type="as">
       <default>['&lt;Alt&gt;&lt;Shift&gt;5']</default>
-      <summary>Move window to workspace 5</summary>
+      <summary>Move window to workspace 5 and follow it</summary>
     </key>
-    <key name="move-to-workspace-6" type="as">
+    <key name="glazewm-move-to-workspace-6" type="as">
       <default>['&lt;Alt&gt;&lt;Shift&gt;6']</default>
-      <summary>Move window to workspace 6</summary>
+      <summary>Move window to workspace 6 and follow it</summary>
     </key>
-    <key name="move-to-workspace-7" type="as">
+    <key name="glazewm-move-to-workspace-7" type="as">
       <default>['&lt;Alt&gt;&lt;Shift&gt;7']</default>
-      <summary>Move window to workspace 7</summary>
+      <summary>Move window to workspace 7 and follow it</summary>
     </key>
-    <key name="move-to-workspace-8" type="as">
+    <key name="glazewm-move-to-workspace-8" type="as">
       <default>['&lt;Alt&gt;&lt;Shift&gt;8']</default>
-      <summary>Move window to workspace 8</summary>
+      <summary>Move window to workspace 8 and follow it</summary>
     </key>
-    <key name="move-to-workspace-9" type="as">
+    <key name="glazewm-move-to-workspace-9" type="as">
       <default>['&lt;Alt&gt;&lt;Shift&gt;9']</default>
-      <summary>Move window to workspace 9</summary>
+      <summary>Move window to workspace 9 and follow it</summary>
     </key>
 
     <key name="toggle-recent-workspace" type="as">

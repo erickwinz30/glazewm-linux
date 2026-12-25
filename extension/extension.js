@@ -4,7 +4,7 @@
  * 92% unfocused opacity (235/255), and native keybindings.
  */
 
-import { Extension } from "resource:///org/gnome/shell/extensions/extension.js";
+import { Extension, InjectionManager } from "resource:///org/gnome/shell/extensions/extension.js";
 import * as Main from "resource:///org/gnome/shell/ui/main.js";
 import Meta from "gi://Meta";
 import Shell from "gi://Shell";
@@ -132,6 +132,26 @@ export default class GlazeWMExtension extends Extension {
     // Watch all clients, including unmapped actors on inactive workspaces.
     this._watchAllPipWindows();
 
+    const isPip = (mw) => isPictureInPictureWindow(mw, this._isSharedWindow(mw));
+    this._injections = new InjectionManager();
+    this._injections.overrideMethod(Meta.Workspace.prototype, "activate", (activate) => function (timestamp) {
+      const { display } = global;
+      const list = (type) => display.get_tab_list(type, this);
+      const windows = list(Meta.TabList.NORMAL_ALL);
+      let next;
+      // A sticky PiP is the most recent window on every workspace; never focus it on a switch
+      if (!this.active && !display.is_grabbed() && windows.some(isPip)) {
+        // Windows that accept focus are in NORMAL or, if they skip the taskbar, in DOCKS
+        const focusable = [...list(Meta.TabList.NORMAL), ...list(Meta.TabList.DOCKS)];
+        // The lists start with windows of other workspaces that want attention
+        next = windows.find((mw) => focusable.includes(mw) && mw.located_on_workspace(this) &&
+          mw.showing_on_its_workspace() && !isPip(mw));
+      }
+      // A swipe passes the time it ended; if the user typed since, GNOME would refuse the focus
+      if (next) this.activate_with_focus(next, Math.max(timestamp, display.get_last_user_time()));
+      else activate.call(this, timestamp);
+    });
+
     // Initial tiling and opacity pass
     this._rebuildTree();
     this._queueTileAll();
@@ -139,6 +159,11 @@ export default class GlazeWMExtension extends Extension {
   }
 
   disable() {
+    if (this._injections) {
+      this._injections.clear();
+      this._injections = null;
+    }
+
     // Unbind keybindings immediately
     if (this._keybindings) {
       this._keybindings.disable();

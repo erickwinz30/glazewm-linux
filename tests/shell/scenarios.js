@@ -1,6 +1,7 @@
 // One entry per behaviour. Run all with `make test-shell`, one with `tests/shell/run.sh <name>`.
 import Gio from "gi://Gio";
 import GLib from "gi://GLib";
+import Meta from "gi://Meta";
 import {
   check, close, drag, extension, focus, goTo, hold, opacity, open, press, rect, row, settle, start, stop, tell, win, windows,
 } from "./harness.js";
@@ -371,6 +372,111 @@ const scenarios = {
     await open(title, { w: 320, h: 180 }, "x11");
     await goTo("Page");
     await check("XWayland PiP is not dimmed", () => opacity(title), 255);
+  },
+
+  async pipFocus() {
+    extension.disable();
+    const gnomeActivate = Meta.Workspace.prototype.activate;
+    extension.enable();
+    const title = "Picture in picture";
+    await open("A");
+    await open("B");
+    await press("alt", "2");
+    await open("C");
+    await open(title, { w: 320, h: 180 });
+    await goTo("C");
+    await check("GlazeWM pins the Wayland PiP", () => win(title).is_on_all_workspaces(), true);
+    await press("alt", "1");
+    await check("switching with a PiP focuses workspace 1's last window", focus, "B");
+    await press("alt", "2");
+    await check("and workspace 2's last window", focus, "C");
+    await press("alt", "1");
+    await check("a second switch still ignores the PiP", focus, "B");
+    await press("alt", "2");
+    await check("and back to workspace 2", focus, "C");
+
+    win("B").minimize();
+    await press("alt", "1");
+    await check("a minimized last-used window is skipped and stays minimized", () => [win("B").minimized, focus()], [true, "A"]);
+    await press("alt", "2");
+    await press("alt", "1");
+    await check("it stays minimized on later switches", () => [win("B").minimized, focus()], [true, "A"]);
+
+    await goTo(title);
+    await check("the PiP can still be focused on purpose", focus, title);
+
+    extension.disable();
+    await check("disable restores GNOME's workspace activate", () => Meta.Workspace.prototype.activate === gnomeActivate, true);
+    extension.enable();
+    await settle();
+    await press("alt", "2");
+    await check("switching after enable ignores the PiP again", focus, "C");
+    await press("alt", "1");
+    await check("on both workspaces after enable", focus, "A");
+  },
+
+  async pipFocusXwayland() {
+    const title = "Picture in picture";
+    await open("A");
+    await open("B");
+    await press("alt", "2");
+    await open("C");
+    await open(title, { w: 320, h: 180, skip_taskbar: true }, "x11");
+    win(title).make_above();
+    win(title).stick();
+    await goTo("C");
+    await check("XWayland PiP is above, sticky and skips the taskbar", () => [
+      win(title).is_above(), win(title).is_on_all_workspaces(), win(title).is_skip_taskbar(),
+    ], [true, true, true]);
+    for (let i = 0; i < 2; i++) {
+      await press("alt", "1");
+      await check("switching to workspace 1 focuses its last window", focus, "B");
+      await press("alt", "2");
+      await check("switching to workspace 2 focuses its last window", focus, "C");
+    }
+    await open("Util", { skip_taskbar: true }, "x11");
+    await goTo("Util");
+    await goTo(title);
+    await press("alt", "1");
+    await press("alt", "2");
+    await check("a last window that skips the taskbar counts too", () => [focus(), win("Util").is_skip_taskbar()], ["Util", true]);
+    await close("C");
+    await goTo(title);
+    await press("alt", "1");
+    await press("alt", "2");
+    await check("also when it is the only other window", focus, "Util");
+  },
+
+  async pipFocusEdges() {
+    const title = "Picture in picture";
+    const workspace = (i) => global.workspace_manager.get_workspace_by_index(i);
+    const active = () => global.workspace_manager.get_active_workspace_index();
+    await open("A");
+    await open("Main");
+    await open("Tool", { parent: "Main", w: 300, h: 150 });
+    await press("alt", "2");
+    await open("C");
+    await open("D");
+    await open(title, { w: 320, h: 180 });
+    await goTo("D");
+    win("Main").minimize();
+    await press("alt", "1");
+    await check("a dialog of a minimized window is skipped", () => [focus(), win("Main").minimized], ["A", true]);
+    win("C").set_demands_attention();
+    workspace(2).activate(global.get_current_time());
+    await press("alt", "1");
+    await check("a window elsewhere that wants attention does not pull us there", () => [active(), focus()], [0, "A"]);
+    await press("shift");
+    workspace(1).activate(global.display.get_last_user_time() - 300);
+    await check("typing during a swipe does not cost the focus", () => [active(), focus()], [1, "D"]);
+    const { x, y, width } = win("D").get_frame_rect();
+    let stack;
+    await drag(1, [x + width / 2, y + 300], [x + width / 2 - 60, y + 340], async () => {
+      workspace(0).activate(global.get_current_time());
+      await settle();
+      stack = global.display.sort_windows_by_stacking(windows()).map((w) => w.get_title()).slice(-2);
+    });
+    await check("a dragged window comes along, in front and focused", () => [active(), focus(), stack], [0, "D", ["D", title]]);
   },
 
   async reload() {

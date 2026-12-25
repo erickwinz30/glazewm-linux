@@ -17,7 +17,7 @@ if type(Gdk.Display.get_default()).__name__ == "X11Display":
 windows = {}
 
 
-def open_window(name, parent=None, modal=False, maximized=False, w=360, h=240):
+def open_window(name, parent=None, modal=False, maximized=False, w=360, h=240, skip_taskbar=False):
     window = Gtk.Window(title=name, default_width=w, default_height=h, modal=modal)
     if parent:
         window.set_transient_for(windows[parent])
@@ -25,6 +25,8 @@ def open_window(name, parent=None, modal=False, maximized=False, w=360, h=240):
         window.maximize()
     windows[name] = window
     window.present()
+    if skip_taskbar:
+        GdkX11.X11Surface.set_skip_taskbar_hint(window.get_surface(), True)
 
 
 def on_command(_channel, _condition):

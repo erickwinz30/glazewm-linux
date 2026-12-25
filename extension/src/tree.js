@@ -17,6 +17,12 @@ export const LAYOUT_TYPES = Object.freeze({
 });
 
 export class Node {
+  /**
+   * @param {Node | null} parent
+   * @param {string} type
+   * @param {string} id
+   * @param {string} layout
+   */
   constructor(parent = null, type = NODE_TYPES.CON, id = "", layout = LAYOUT_TYPES.HSPLIT) {
     this.parent = parent;
     this.type = type;
@@ -25,6 +31,7 @@ export class Node {
     this.children = [];
     this.percent = 1.0;
     this.window = null;
+    this.tiled = false; // has been given its tile at least once
   }
 
   addChild(node, index = -1) {
@@ -54,6 +61,16 @@ export class Node {
 
   isTiling() {
     return this.type === NODE_TYPES.WINDOW || this.type === NODE_TYPES.CON;
+  }
+
+  /** Needs room on screen. A minimized window does not, but keeps its place and share. */
+  isShown() {
+    return this.isTiling() && !this.window?.minimized;
+  }
+
+  /** Sum of the visible shares: below 1.0 while minimized children keep theirs. */
+  shownSize() {
+    return this.children.reduce((sum, c) => (c.isShown() ? sum + c.percent : sum), 0);
   }
 
   contains(node) {
@@ -195,7 +212,7 @@ export function findContainerToResize(focusNode, isWidthResize) {
   while (current && current.parent) {
     const parent = current.parent;
     if (parent.layout === targetLayout) {
-      const siblings = parent.children.filter((c) => c !== current && c.isTiling());
+      const siblings = parent.children.filter((c) => c !== current && c.isShown());
       if (siblings.length >= 1) {
         return current;
       }
@@ -206,51 +223,34 @@ export function findContainerToResize(focusNode, isWidthResize) {
 }
 
 /**
- * GlazeWM resize_tiling_container algorithm.
- * Proportional resizing conserving sum of sibling percentages at strictly 1.0.
+ * GlazeWM's resize_tiling_container: node takes delta from the others, or gives it to them.
+ * Each takes part by how much it has above minSize. The sum of all shares stays the same.
  */
+function resizeAgainst(node, others, delta, minSize) {
+  // Zero for a tile below the minimum, left by a resize while a bigger window was minimized
+  const spare = others.map((c) => Math.max(0, c.percent - minSize));
+  const totalSpare = spare.reduce((sum, s) => sum + s, 0);
+  const change = Math.max(Math.min(0, minSize - node.percent), Math.min(totalSpare, delta));
+
+  node.percent += change;
+  others.forEach((c, i) => {
+    c.percent -= change * (totalSpare > 0 ? spare[i] / totalSpare : 1 / others.length);
+  });
+}
+
+/** For the keyboard. delta and minSize are fractions of the visible row. */
 export function resizeTilingNode(targetNode, delta, minSize = 0.05) {
   const parent = targetNode?.parent;
   if (!parent) return;
 
-  const tilingSiblings = parent.children.filter(
-    (c) => c !== targetNode && c.isTiling()
-  );
-  if (tilingSiblings.length === 0) return;
+  const siblings = parent.children.filter((c) => c !== targetNode && c.isShown());
+  if (siblings.length === 0) return;
 
-  const maxTargetSize = 1.0 - tilingSiblings.length * minSize;
-  const currentSize = targetNode.percent;
-  const rawTargetSize = currentSize + delta;
-  const clampedTargetSize = Math.max(minSize, Math.min(maxTargetSize, rawTargetSize));
+  const visibleSize = parent.shownSize();
+  resizeAgainst(targetNode, siblings, delta * visibleSize, minSize * visibleSize);
+}
 
-  const sizeDelta = clampedTargetSize - currentSize;
-  if (Math.abs(sizeDelta) < 0.0001) return;
-
-  targetNode.percent = clampedTargetSize;
-
-  let availableSize = 0.0;
-  for (const sibling of tilingSiblings) {
-    availableSize += Math.max(0.0, sibling.percent - minSize);
-  }
-
-  if (availableSize > 0.0) {
-    for (const sibling of tilingSiblings) {
-      const resizeFactor = (sibling.percent - minSize) / availableSize;
-      sibling.percent = Math.max(minSize, sibling.percent - resizeFactor * sizeDelta);
-    }
-  } else {
-    const equalShare = sizeDelta / tilingSiblings.length;
-    for (const sibling of tilingSiblings) {
-      sibling.percent = Math.max(minSize, sibling.percent - equalShare);
-    }
-  }
-
-  // Normalize sum strictly to 1.0
-  const allTiling = parent.children.filter((c) => c.isTiling());
-  const total = allTiling.reduce((sum, c) => sum + c.percent, 0.0);
-  if (total > 0.0 && Math.abs(total - 1.0) > 0.0001) {
-    for (const c of allTiling) {
-      c.percent = c.percent / total;
-    }
-  }
+/** For the mouse: moves only the border between two neighbours. */
+export function moveBorder(node, neighbour, delta, minSize = 0.05) {
+  resizeAgainst(node, [neighbour], delta, minSize * node.parent.shownSize());
 }

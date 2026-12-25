@@ -1,0 +1,8 @@
+{
+  "private": true,
+  "type": "module",
+  "devDependencies": {
+    "@girs/gnome-shell": "51.0.1",
+    "typescript": "7.1.2"
+  }
+}

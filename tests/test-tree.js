@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert";
-import { Tree, Node, NODE_TYPES, LAYOUT_TYPES, resizeTilingNode, findContainerToResize } from "../extension/src/tree.js";
+import { Tree, Node, NODE_TYPES, LAYOUT_TYPES, resizeTilingNode, moveBorder, findContainerToResize } from "../extension/src/tree.js";
 
 test("Node creation and tree hierarchy", () => {
   const tree = new Tree();
@@ -201,4 +201,78 @@ test("Continuous rightward vertical-column tiling (1 -> 2 -> 3 -> 4 windows)", (
   tree.removeNode(win3);
   assert.strictEqual(mon.children.length, 3);
   assert.strictEqual(Math.round((win1.percent + win2.percent + win4.percent) * 100) / 100, 1.0);
+});
+
+const round = (nodes) => nodes.map((n) => Math.round(n.percent * 1000) / 1000);
+
+test("a minimized window keeps its share while the visible ones trade theirs", () => {
+  const tree = new Tree();
+  const row = tree.createNode(null, NODE_TYPES.CON, "row", LAYOUT_TYPES.HSPLIT);
+  const [a, b, c] = ["a", "b", "c"].map((id) => tree.insertWindow(row, id));
+  [a.percent, b.percent, c.percent] = [0.3, 0.4, 0.3];
+  b.window = { minimized: true };
+
+  resizeTilingNode(a, 0.05); // 5% of the visible 0.6
+  assert.deepStrictEqual(round([a, b, c]), [0.33, 0.4, 0.27]);
+
+  resizeTilingNode(a, 1);
+  assert.deepStrictEqual(round([a, b, c]), [0.57, 0.4, 0.03]);
+
+  c.window = { minimized: true };
+  assert.strictEqual(findContainerToResize(a, true), null);
+  resizeTilingNode(a, 0.05);
+  assert.deepStrictEqual(round([a, b, c]), [0.57, 0.4, 0.03]);
+});
+
+test("moveBorder trades between two neighbours only, down to the minimum", () => {
+  const tree = new Tree();
+  const row = tree.createNode(null, NODE_TYPES.CON, "row", LAYOUT_TYPES.HSPLIT);
+  const [a, b, c] = ["a", "b", "c"].map((id) => tree.insertWindow(row, id));
+  [a.percent, b.percent, c.percent] = [0.3, 0.4, 0.3];
+
+  moveBorder(b, c, 0.1);
+  assert.deepStrictEqual(round([a, b, c]), [0.3, 0.5, 0.2]);
+  moveBorder(b, a, 1);
+  assert.deepStrictEqual(round([a, b, c]), [0.05, 0.75, 0.2]);
+  moveBorder(b, c, -1);
+  assert.deepStrictEqual(round([a, b, c]), [0.05, 0.05, 0.9]);
+});
+
+test("resizing never leaves a window without a share, also next to a minimized one", () => {
+  const tree = new Tree();
+  const row = tree.createNode(null, NODE_TYPES.CON, "row", LAYOUT_TYPES.HSPLIT);
+  const nodes = ["a", "b", "c", "d"].map((id) => tree.insertWindow(row, id));
+  const [a, b, c, d] = nodes;
+  a.window = { minimized: true };
+
+  [a.percent, b.percent, c.percent, d.percent] = [0.55, 0.15, 0.15, 0.15];
+  resizeTilingNode(b, 1); // c and d are at the minimum now
+  for (const minimized of [true, false]) {
+    a.window = { minimized };
+    moveBorder(c, d, 0.01);
+    assert.ok(nodes.every((n) => n.percent > 0), `shares: ${nodes.map((n) => n.percent)}`);
+  }
+
+  // Small shares, but a third of the screen each: the mouse must still move the border
+  a.window = { minimized: true };
+  [a.percent, b.percent, c.percent, d.percent] = [0.85, 0.05, 0.05, 0.05];
+  moveBorder(b, c, 0.02);
+  assert.deepStrictEqual(round(nodes), [0.85, 0.07, 0.03, 0.05]);
+});
+
+test("a tile that is already tiny does not turn a resize around", () => {
+  const tree = new Tree();
+  const row = tree.createNode(null, NODE_TYPES.CON, "row", LAYOUT_TYPES.HSPLIT);
+  const nodes = ["a", "b", "c", "d"].map((id) => tree.insertWindow(row, id));
+  const [a, b, c] = nodes;
+  const set = (...shares) => nodes.forEach((n, i) => { n.percent = shares[i]; });
+
+  // What remains after growing b while a big window was minimized
+  set(0.75, 0.225, 0.0125, 0.0125);
+  resizeTilingNode(a, 0.05);
+  assert.deepStrictEqual(round(nodes), [0.8, 0.175, 0.013, 0.013]);
+
+  set(0.5, 0.35, 0.025, 0.125);
+  moveBorder(b, c, 0.01); // c has nothing left to give
+  assert.deepStrictEqual(round(nodes), [0.5, 0.35, 0.025, 0.125]);
 });

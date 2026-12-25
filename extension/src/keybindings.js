@@ -24,7 +24,7 @@ export const DEFAULT_KEYBINDINGS = [
   { schemaKey: "toggle-floating", action: "toggle-float", shortcut: "<Alt><Shift>space" },
   { schemaKey: "toggle-split-direction", action: "toggle-split-direction", shortcut: "<Alt>v" },
   { schemaKey: "toggle-tiling", action: "toggle-tiling", shortcut: "" },
-  { schemaKey: "toggle-fullscreen", action: "toggle-fullscreen", shortcut: "<Alt>f" },
+  { schemaKey: "glazewm-toggle-fullscreen", action: "toggle-fullscreen", shortcut: "<Alt>f" },
   { schemaKey: "toggle-minimize", action: "toggle-minimize", shortcut: "<Alt>m" },
   { schemaKey: "close-window", action: "close-window", shortcut: "<Alt><Shift>q" },
 
@@ -40,15 +40,15 @@ export const DEFAULT_KEYBINDINGS = [
   { schemaKey: "switch-workspace-9", action: "switch-workspace-9", shortcut: "<Alt>9" },
 
   // Move to Workspaces 1..9
-  { schemaKey: "move-to-workspace-1", action: "move-to-workspace-1", shortcut: "<Alt><Shift>1" },
-  { schemaKey: "move-to-workspace-2", action: "move-to-workspace-2", shortcut: "<Alt><Shift>2" },
-  { schemaKey: "move-to-workspace-3", action: "move-to-workspace-3", shortcut: "<Alt><Shift>3" },
-  { schemaKey: "move-to-workspace-4", action: "move-to-workspace-4", shortcut: "<Alt><Shift>4" },
-  { schemaKey: "move-to-workspace-5", action: "move-to-workspace-5", shortcut: "<Alt><Shift>5" },
-  { schemaKey: "move-to-workspace-6", action: "move-to-workspace-6", shortcut: "<Alt><Shift>6" },
-  { schemaKey: "move-to-workspace-7", action: "move-to-workspace-7", shortcut: "<Alt><Shift>7" },
-  { schemaKey: "move-to-workspace-8", action: "move-to-workspace-8", shortcut: "<Alt><Shift>8" },
-  { schemaKey: "move-to-workspace-9", action: "move-to-workspace-9", shortcut: "<Alt><Shift>9" },
+  { schemaKey: "glazewm-move-to-workspace-1", action: "move-to-workspace-1", shortcut: "<Alt><Shift>1" },
+  { schemaKey: "glazewm-move-to-workspace-2", action: "move-to-workspace-2", shortcut: "<Alt><Shift>2" },
+  { schemaKey: "glazewm-move-to-workspace-3", action: "move-to-workspace-3", shortcut: "<Alt><Shift>3" },
+  { schemaKey: "glazewm-move-to-workspace-4", action: "move-to-workspace-4", shortcut: "<Alt><Shift>4" },
+  { schemaKey: "glazewm-move-to-workspace-5", action: "move-to-workspace-5", shortcut: "<Alt><Shift>5" },
+  { schemaKey: "glazewm-move-to-workspace-6", action: "move-to-workspace-6", shortcut: "<Alt><Shift>6" },
+  { schemaKey: "glazewm-move-to-workspace-7", action: "move-to-workspace-7", shortcut: "<Alt><Shift>7" },
+  { schemaKey: "glazewm-move-to-workspace-8", action: "move-to-workspace-8", shortcut: "<Alt><Shift>8" },
+  { schemaKey: "glazewm-move-to-workspace-9", action: "move-to-workspace-9", shortcut: "<Alt><Shift>9" },
 
   // Recent Workspace
   { schemaKey: "toggle-recent-workspace", action: "toggle-recent-workspace", shortcut: "<Alt>y" },
@@ -71,11 +71,12 @@ export function getActionForKey(key) {
  * Manages registration of keybindings with Main.wm.
  */
 export class KeybindingManager {
-  constructor({ settings, wm, handlers = {}, shellMode = 0 }) {
+  constructor({ settings, wm, handlers = {}, shellMode = 0, ignoreAutorepeat = 0 }) {
     this._settings = settings;
     this._wm = wm;
     this._handlers = handlers;
     this._shellMode = shellMode;
+    this._ignoreAutorepeat = ignoreAutorepeat;
     this._registered = [];
   }
 
@@ -88,8 +89,7 @@ export class KeybindingManager {
         try {
           const fn =
             this._handlers[binding.action] ||
-            this._handlers[binding.schemaKey] ||
-            this._handlers.default;
+            this._handlers[binding.schemaKey];
           if (typeof fn === "function") {
             fn(binding.action);
           }
@@ -98,14 +98,14 @@ export class KeybindingManager {
         }
       };
 
-      this._wm.addKeybinding(
+      const actionId = this._wm.addKeybinding(
         binding.schemaKey,
         this._settings,
-        0, // Meta.KeyBindingFlags.NONE
+        /^(focus|swap|resize)-/.test(binding.action) ? 0 : this._ignoreAutorepeat,
         this._shellMode,
         handler
       );
-      this._registered.push(binding.schemaKey);
+      if (actionId) this._registered.push(binding.schemaKey);
     }
   }
 

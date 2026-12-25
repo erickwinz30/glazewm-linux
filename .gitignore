@@ -7,3 +7,6 @@ extension/schemas/gschemas.compiled
 Thumbs.db
 *.swp
 *~
+
+# Development dependencies (make check)
+node_modules/

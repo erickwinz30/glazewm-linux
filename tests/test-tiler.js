@@ -1,7 +1,13 @@
 import test from "node:test";
 import assert from "node:assert";
 import { Tree, NODE_TYPES, LAYOUT_TYPES } from "../extension/src/tree.js";
-import { computeLayout, resolveWorkspaceIndex, isWindowTileable, isPictureInPictureWindow } from "../extension/src/tiler.js";
+import {
+  computeLayout,
+  resolveWorkspaceIndex,
+  isWindowTileable,
+  isPictureInPictureWindow,
+  isPictureInPicturePinCandidate,
+} from "../extension/src/tiler.js";
 
 test("computeLayout splits workArea with 4px gaps correctly", () => {
   const tree = new Tree();
@@ -176,4 +182,97 @@ test("isPictureInPictureWindow detects PiP windows and excludes them from tiling
   assert.strictEqual(isWindowTileable(rolePip), false);
   assert.strictEqual(isWindowTileable(pipAble), false);
   assert.strictEqual(isWindowTileable(youtubeTab), true);
+});
+
+test("isPictureInPicturePinCandidate requires exact normalized title or role", () => {
+  const makeWindow = (title, extra = {}) => ({
+    get_title: () => title,
+    ...extra,
+  });
+  const chromePip = makeWindow(" Picture   in picture ");
+  const firefoxPip = makeWindow("Picture-in-Picture");
+  const rolePip = makeWindow("Video Stream", { get_role: () => " PictureInPicture " });
+  const noTitle = makeWindow(null);
+  const pipArticle = makeWindow("Picture in picture: browser support and controls");
+  const browserSuffixedPip = makeWindow("Picture in picture - Google Chrome");
+  const barePip = makeWindow("PiP");
+  const geometryAndFlagsOnly = makeWindow("Calculator", {
+    is_above: () => true,
+    get_frame_rect: () => ({ width: 320, height: 180 }),
+    _isPipAble: true,
+  });
+
+  assert.strictEqual(isPictureInPicturePinCandidate(chromePip), true);
+  assert.strictEqual(isPictureInPicturePinCandidate(firefoxPip), true);
+  assert.strictEqual(isPictureInPicturePinCandidate(rolePip), true);
+  assert.strictEqual(isPictureInPicturePinCandidate(noTitle), false);
+  assert.strictEqual(isPictureInPicturePinCandidate(pipArticle), false);
+  assert.strictEqual(isPictureInPicturePinCandidate(browserSuffixedPip), false);
+  assert.strictEqual(isPictureInPicturePinCandidate(barePip), false);
+  assert.strictEqual(isPictureInPicturePinCandidate(geometryAndFlagsOnly), false);
+});
+
+test("computeLayout gives the room of minimized windows to the others", () => {
+  const tree = new Tree();
+  const row = tree.createNode(null, NODE_TYPES.CON, "row", LAYOUT_TYPES.HSPLIT);
+  const [a, b, c] = ["a", "b", "c"].map((id) => tree.insertWindow(row, id));
+  b.window = { minimized: true };
+  const widths = () => Object.values(computeLayout(row, { x: 0, y: 0, width: 900, height: 600 }, 0)).map((r) => r.width);
+
+  assert.deepStrictEqual(widths(), [450, 450]);
+  b.window = { minimized: false };
+  assert.deepStrictEqual(widths(), [300, 300, 300]);
+  for (const node of [a, b, c]) node.window = { minimized: true };
+  assert.deepStrictEqual(widths(), []);
+});
+
+test("monitor-imposed stickiness does not hide windows on a shared monitor", () => {
+  const makeWindow = (overrides = {}) => ({
+    is_override_redirect: () => false,
+    get_window_type: () => 0,
+    get_transient_for: () => null,
+    get_title: () => "Editor",
+    is_above: () => false,
+    is_on_all_workspaces: () => true,
+    is_always_on_all_workspaces: () => false,
+    is_skip_taskbar: () => false,
+    get_frame_rect: () => ({ width: 800, height: 600 }),
+    ...overrides,
+  });
+
+  const normal = makeWindow();
+  const calculator = makeWindow({
+    get_title: () => "Calculator",
+    is_above: () => true,
+    get_frame_rect: () => ({ width: 320, height: 180 }),
+  });
+  const alwaysSticky = makeWindow({ is_always_on_all_workspaces: () => true });
+  const titlePip = makeWindow({ get_title: () => "Picture-in-Picture" });
+  const rolePip = makeWindow({ get_title: () => "Video", get_role: () => "PictureInPicture" });
+  const transient = makeWindow({ get_transient_for: () => ({}) });
+  const skipTaskbar = makeWindow({ is_skip_taskbar: () => true });
+
+  assert.strictEqual(isWindowTileable(normal), false);
+  assert.strictEqual(isWindowTileable(normal, true), true);
+  assert.strictEqual(isPictureInPictureWindow(calculator), true);
+  assert.strictEqual(isPictureInPictureWindow(calculator, true), false);
+  assert.strictEqual(isWindowTileable(calculator), false);
+  assert.strictEqual(isWindowTileable(calculator, true), true);
+  for (const excluded of [alwaysSticky, titlePip, rolePip, transient, skipTaskbar]) {
+    assert.strictEqual(isWindowTileable(excluded, false), false);
+    assert.strictEqual(isWindowTileable(excluded, true), false);
+  }
+});
+
+test("a page that mentions picture in picture is an ordinary window", () => {
+  for (const title of [
+    "How to use Picture in Picture - Google Chrome",
+    "Picture-in-Picture API - MDN — Mozilla Firefox",
+    "Picture in picture - Google Search - Google Chrome",
+  ]) {
+    assert.strictEqual(isPictureInPictureWindow({ get_title: () => title }), false, title);
+  }
+  for (const title of ["Picture in picture", "Picture-in-Picture", "Meeting - PiP", "PiP"]) {
+    assert.strictEqual(isPictureInPictureWindow({ get_title: () => title }), true, title);
+  }
 });

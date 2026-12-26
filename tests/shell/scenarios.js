@@ -287,7 +287,7 @@ const scenarios = {
       0, "A 50 | B 50",
       `${area.x + 4},${area.y + 4} ${left}x${area.height - 8}`,
       `${area.x + 4 + left + 4},${area.y + 4} ${right}x${area.height - 8}`,
-      50, 50, "mon-1", true, "ws-0",
+      50, 50, "mon-1", true, "shared-monitors",
     ]);
 
     await goTo("A");
@@ -342,6 +342,410 @@ const scenarios = {
 
     await close("A");
     await check("the remaining window on the shared monitor fills it", () => row("B"), "B 100");
+  },
+
+  async recentWorkspace() {
+    const mgr = global.workspace_manager;
+    const ws = (i) => mgr.get_workspace_by_index(i);
+    const list = () => [...Array(mgr.get_n_workspaces()).keys()].map(ws);
+    new Gio.Settings({ schema_id: "org.gnome.mutter" })
+      .set_value("dynamic-workspaces", new GLib.Variant("b", true));
+    await settle();
+
+    await open("A");
+    await open("B");
+    win("B").change_workspace(ws(1));
+    await settle();
+    await open("C");
+    win("C").change_workspace(ws(2));
+    await check("three workspaces hold one window each", () => [
+      mgr.get_n_workspaces(),
+      list().map((w) => global.display.get_tab_list(Meta.TabList.NORMAL, w).map((x) => x.get_title()).join(",")),
+    ], [4, ["A", "B", "C", ""]]);
+    const first = ws(0), second = ws(1), third = ws(2);
+
+    second.activate(global.get_current_time());
+    await settle();
+    third.activate(global.get_current_time());
+    await settle();
+    await press("alt", "y");
+    await check("Alt+Y returns to the previous workspace", () => mgr.get_active_workspace() === second, true);
+    await press("alt", "y");
+    await check("and toggles between the two", () => mgr.get_active_workspace() === third, true);
+
+    await close("A");
+    await check("closing A removes the first workspace and shifts the others", () => {
+      const workspaces = list();
+      return [
+        mgr.get_n_workspaces(),
+        workspaces.includes(first),
+        workspaces.includes(second),
+        second.index(),
+        third.index(),
+        mgr.get_active_workspace() === third,
+      ];
+    }, [3, false, true, 0, 1, true]);
+    await press("alt", "y");
+    await check("the recent shortcut follows the shifted workspace", () => mgr.get_active_workspace() === second, true);
+    await press("alt", "y");
+    await check("toggling back returns to the other shifted workspace", () => mgr.get_active_workspace() === third, true);
+    second.activate(global.get_current_time());
+    await settle();
+    await check("a direct switch lands on the shifted second workspace", () => [
+      mgr.get_active_workspace() === second,
+      second.index(),
+    ], [true, 0]);
+    await press("alt", "y");
+    await check("after the active workspace shifted and we switched, recent is the workspace just left", () => [
+      mgr.get_active_workspace() === third,
+      third.index(),
+    ], [true, 1]);
+    await press("alt", "y");
+    await check("toggling again returns to the shifted recent workspace", () => mgr.get_active_workspace() === second, true);
+  },
+
+  async recentWorkspaceRemoved() {
+    const mgr = global.workspace_manager;
+    const ws = (i) => mgr.get_workspace_by_index(i);
+    const list = () => [...Array(mgr.get_n_workspaces()).keys()].map(ws);
+    new Gio.Settings({ schema_id: "org.gnome.mutter" })
+      .set_value("dynamic-workspaces", new GLib.Variant("b", true));
+    await settle();
+
+    await open("A");
+    await open("B");
+    win("B").change_workspace(ws(1));
+    await settle();
+    await check("two workspaces hold one window each", () => [
+      mgr.get_n_workspaces(),
+      win("A").get_workspace().index(),
+      win("B").get_workspace().index(),
+    ], [3, 0, 1]);
+    const first = ws(0), second = ws(1), trailing = ws(2);
+
+    trailing.activate(global.get_current_time());
+    await settle();
+    second.activate(global.get_current_time());
+    await settle();
+    await check("the empty trailing workspace is recent and the second is active", () => [
+      mgr.get_active_workspace() === second,
+      mgr.get_active_workspace_index(),
+    ], [true, 1]);
+
+    mgr.remove_workspace(trailing, global.get_current_time());
+    await check("the recent empty workspace is removed and replaced", () => {
+      const workspaces = list();
+      return [
+        mgr.get_n_workspaces(),
+        workspaces.includes(trailing),
+        workspaces.includes(second),
+        mgr.get_active_workspace() === second,
+        mgr.get_active_workspace_index(),
+      ];
+    }, [3, false, true, true, 1]);
+    await press("alt", "y");
+    await check("the recent shortcut does nothing when its workspace is gone", () => [
+      mgr.get_active_workspace() === second,
+      mgr.get_active_workspace_index(),
+    ], [true, 1]);
+
+    first.activate(global.get_current_time());
+    await settle();
+    second.activate(global.get_current_time());
+    await settle();
+    await check("the first workspace becomes recent while the second is active", () => [
+      mgr.get_active_workspace() === second,
+      first.index(),
+    ], [true, 0]);
+    await close("A");
+    await check("closing A removes the recent first workspace", () => {
+      const workspaces = list();
+      return [
+        workspaces.includes(first),
+        workspaces.includes(second),
+        second.index(),
+        mgr.get_active_workspace() === second,
+      ];
+    }, [false, true, 0, true]);
+    await press("alt", "y");
+    await check("the recent shortcut does nothing after the recent workspace was closed away", () => [
+      mgr.get_active_workspace() === second,
+      mgr.get_active_workspace_index(),
+    ], [true, 0]);
+  },
+
+  async recentWorkspaceActiveRemoval() {
+    const mgr = global.workspace_manager;
+    const ws = (i) => mgr.get_workspace_by_index(i);
+    const list = () => [...Array(mgr.get_n_workspaces()).keys()].map(ws);
+    new Gio.Settings({ schema_id: "org.gnome.mutter" })
+      .set_value("dynamic-workspaces", new GLib.Variant("b", true));
+    await settle();
+
+    await open("A");
+    await open("B");
+    win("B").change_workspace(ws(1));
+    await check("two workspaces hold one window each", () => [mgr.get_n_workspaces(), win("A").get_workspace().index(), win("B").get_workspace().index()], [3, 0, 1]);
+    const first = ws(0), second = ws(1), empty = ws(2);
+
+    second.activate(global.get_current_time());
+    await settle();
+    empty.activate(global.get_current_time());
+    await settle();
+    await check("the empty workspace is active", () => mgr.get_active_workspace() === empty, true);
+
+    mgr.remove_workspace(empty, global.get_current_time());
+    await check("removing the active workspace switches to another live one", () => {
+      const workspaces = list();
+      return [workspaces.includes(empty), mgr.get_active_workspace() === second, workspaces.includes(first), workspaces.includes(second)];
+    }, [false, true, true, true]);
+    await press("alt", "y");
+    await check("the recent shortcut does nothing after the active workspace is removed", () => [
+      mgr.get_active_workspace() === second,
+      mgr.get_active_workspace_index(),
+    ], [true, 1]);
+  },
+
+  async recentWorkspaceCountDrop() {
+    const mgr = global.workspace_manager;
+    const ws = (i) => mgr.get_workspace_by_index(i);
+    const mutter = new Gio.Settings({ schema_id: "org.gnome.mutter" });
+    mutter.set_value("dynamic-workspaces", new GLib.Variant("b", false));
+    mutter.set_value("workspaces-only-on-primary", new GLib.Variant("b", true));
+    const wm = new Gio.Settings({ schema_id: "org.gnome.desktop.wm.preferences" });
+    wm.set_int("num-workspaces", 4);
+    await settle();
+
+    await open("A");
+    win("A").move_to_monitor(1);
+    await settle();
+    await check("a sticky second-monitor window tiles there", () => [
+      win("A").get_monitor(),
+      win("A").is_on_all_workspaces(),
+      row("A"),
+    ], [1, true, "A 100"]);
+
+    const removed = ws(3);
+    removed.activate(global.get_current_time());
+    await settle();
+    await check("visiting workspace 4 activates it", () => [
+      mgr.get_active_workspace_index(),
+      removed.index(),
+    ], [3, 3]);
+    ws(0).activate(global.get_current_time());
+    await settle();
+    await check("returning to workspace 1 makes workspace 4 recent", () => [
+      mgr.get_active_workspace_index(),
+      mgr.get_workspace_by_index(3) === removed,
+    ], [0, true]);
+
+    wm.set_int("num-workspaces", 2);
+    await check("lowering the workspace count removes the recent workspace", () => [
+      mgr.get_n_workspaces(),
+      mgr.get_active_workspace_index(),
+    ], [2, 0]);
+    await press("alt", "y");
+    await check("the shell is still alive after Alt+Y", () => [
+      global.display.get_n_monitors(),
+      win("A").get_monitor(),
+      mgr.get_active_workspace_index(),
+      mgr.get_n_workspaces(),
+    ], [2, 1, 0, 2]);
+    await check("the second-monitor window is still tiled", () => [
+      row("A"),
+      Boolean(extension._tree.findNodeByWindowId(String(win("A").get_id()))),
+    ], ["A 100", true]);
+  },
+
+  async workspaceReorder() {
+    const mgr = global.workspace_manager;
+    const ws = (i) => mgr.get_workspace_by_index(i);
+    for (const name of ["A", "B", "C", "D", "E", "F"]) await open(name);
+    win("C").change_workspace(ws(1));
+    win("D").change_workspace(ws(1));
+    win("E").change_workspace(ws(2));
+    win("F").change_workspace(ws(2));
+    await settle();
+
+    await goTo("A");
+    for (let i = 0; i < 4; i++) await press("alt", "p");
+    await check("workspace 1 is split 70/30", () => row("A", "B"), "A 70 | B 30");
+    ws(1).activate(global.get_current_time());
+    await settle();
+    await goTo("C");
+    for (let i = 0; i < 2; i++) await press("alt", "p");
+    await check("workspace 2 is split 60/40", () => row("C", "D"), "C 60 | D 40");
+    ws(2).activate(global.get_current_time());
+    await settle();
+    await goTo("E");
+    await press("alt", "v");
+    await check("workspace 3 is stacked vertically", () => {
+      const e = win("E").get_frame_rect();
+      const f = win("F").get_frame_rect();
+      return [e.x === f.x, e.width === f.width, e.y !== f.y];
+    }, [true, true, true]);
+    const vertical = [rect("E"), rect("F")];
+
+    ws(0).activate(global.get_current_time());
+    await settle();
+    const first = ws(0), second = ws(1), third = ws(2);
+    let activeChanges = 0;
+    const signalId = mgr.connect("active-workspace-changed", () => activeChanges++);
+    mgr.reorder_workspace(second, 2);
+    await settle();
+    mgr.disconnect(signalId);
+    await check("reordering an inactive workspace leaves the active one alone", () => [
+      activeChanges,
+      mgr.get_active_workspace_index(),
+      mgr.get_active_workspace() === first,
+      ws(1) === third,
+      ws(2) === second,
+    ], [0, 0, true, true, true]);
+    await check("the active row keeps its layout after the reorder", () => row("A", "B"), "A 70 | B 30");
+
+    ws(1).activate(global.get_current_time());
+    await settle();
+    await check("the moved-up workspace keeps its vertical layout", () => [rect("E"), rect("F")], vertical);
+    ws(2).activate(global.get_current_time());
+    await settle();
+    await check("the moved-down workspace keeps its 60/40 row", () => row("C", "D"), "C 60 | D 40");
+    ws(0).activate(global.get_current_time());
+    await settle();
+    await check("and the first workspace still has 70/30", () => row("A", "B"), "A 70 | B 30");
+
+    mgr.reorder_workspace(first, 1);
+    await settle();
+    await check("reordering the active workspace moves the active index", () => [
+      mgr.get_active_workspace_index(),
+      mgr.get_active_workspace() === first,
+      ws(1) === first,
+    ], [1, true, true]);
+    ws(0).activate(global.get_current_time());
+    await settle();
+    await check("its windows keep the layout on its new index", () => row("A", "B"), "A 70 | B 30");
+  },
+
+  async sharedMonitorDynamic() {
+    const mgr = global.workspace_manager;
+    const ws = (i) => mgr.get_workspace_by_index(i);
+    const list = () => [...Array(mgr.get_n_workspaces()).keys()].map(ws);
+    const settings = new Gio.Settings({ schema_id: "org.gnome.mutter" });
+    settings.set_value("workspaces-only-on-primary", new GLib.Variant("b", true));
+    settings.set_value("dynamic-workspaces", new GLib.Variant("b", true));
+    await settle();
+
+    await open("A");
+    await open("B");
+    win("A").move_to_monitor(1);
+    await settle();
+    win("B").move_to_monitor(1);
+    await settle();
+    await check("A and B share the second monitor on every workspace", () => [
+      win("A").get_monitor(), win("B").get_monitor(),
+      win("A").is_on_all_workspaces(), win("B").is_on_all_workspaces(),
+    ], [1, 1, true, true]);
+    await goTo("A");
+    await press("alt", "p");
+    await press("alt", "p");
+    await check("the shared row is split 60/40", () => row("A", "B"), "A 60 | B 40");
+    const shared = [rect("A"), rect("B")];
+
+    await open("C");
+    await open("D");
+    win("D").change_workspace(ws(1));
+    await settle();
+    await open("E");
+    win("E").change_workspace(ws(1));
+    await check("the primary monitor has a workspace on each side", () => [
+      mgr.get_n_workspaces(),
+      global.display.get_tab_list(Meta.TabList.NORMAL, ws(0)).map((w) => w.get_title()).sort(),
+      global.display.get_tab_list(Meta.TabList.NORMAL, ws(1)).map((w) => w.get_title()).sort(),
+    ], [3, ["A", "B", "C"], ["A", "B", "D", "E"]]);
+    const first = ws(0), second = ws(1);
+
+    second.activate(global.get_current_time());
+    await settle();
+    await goTo("D");
+    await press("alt", "p");
+    await press("alt", "p");
+    await check("workspace 2 on the primary is split 60/40", () => row("D", "E"), "D 60 | E 40");
+    const primary = [rect("D"), rect("E")];
+
+    await close("C");
+    await check("closing C removes the first workspace", () => {
+      const workspaces = list();
+      return [workspaces.includes(first), workspaces.includes(second), second.index()];
+    }, [false, true, 0]);
+    await check("the shared monitor row survives removing the first workspace", () => [row("A", "B"), rect("A"), rect("B")], ["A 60 | B 40", ...shared]);
+    await check("the surviving primary workspace keeps its 60/40 row", () => [row("D", "E"), rect("D"), rect("E")], ["D 60 | E 40", ...primary]);
+
+    mgr.reorder_workspace(second, 1);
+    await settle();
+    await check("reordering the remaining workspace keeps the shared layout", () => [
+      ws(1) === second,
+      row("A", "B"),
+      rect("A"),
+      rect("B"),
+    ], [true, "A 60 | B 40", ...shared]);
+    await check("and keeps its primary row", () => [row("D", "E"), rect("D"), rect("E")], ["D 60 | E 40", ...primary]);
+    await check("the shared windows are still on the second monitor", () => [
+      win("A").get_monitor(), win("B").get_monitor(),
+      win("A").is_on_all_workspaces(), win("B").is_on_all_workspaces(),
+    ], [1, 1, true, true]);
+  },
+
+  async reloadDynamicWorkspaces() {
+    const mgr = global.workspace_manager;
+    const ws = (i) => mgr.get_workspace_by_index(i);
+    new Gio.Settings({ schema_id: "org.gnome.mutter" })
+      .set_value("dynamic-workspaces", new GLib.Variant("b", true));
+    await settle();
+
+    for (const name of ["A", "B", "C", "D"]) await open(name);
+    win("C").change_workspace(ws(1));
+    await settle();
+    win("D").change_workspace(ws(1));
+    await settle();
+    await check("the first workspace has A and B, the second has C and D", () => [
+      mgr.get_n_workspaces(),
+      global.display.get_tab_list(Meta.TabList.NORMAL, ws(0)).map((w) => w.get_title()).sort(),
+      global.display.get_tab_list(Meta.TabList.NORMAL, ws(1)).map((w) => w.get_title()).sort(),
+    ], [3, ["A", "B"], ["C", "D"]]);
+    const removed = [String(win("A").get_id()), String(win("B").get_id())];
+    const first = ws(0), second = ws(1);
+
+    second.activate(global.get_current_time());
+    await settle();
+    await goTo("C");
+    await press("alt", "v");
+    const column = () => {
+      const c = win("C").get_frame_rect();
+      const d = win("D").get_frame_rect();
+      return [c.x === d.x, c.width === d.width, c.y !== d.y, c.height === d.height];
+    };
+    await check("the second workspace is stacked vertically", column, [true, true, true, true]);
+    const rects = [rect("C"), rect("D")];
+
+    extension.disable();
+    await settle();
+    await check("while disabled no window node keeps a window reference", () => [
+      extension._tree.getWindows().every((node) => node.window === null),
+      extension._lastFocusedNode,
+    ], [true, null]);
+
+    await close("A");
+    await close("B");
+    await check("closing A and B removes the first workspace while disabled", () => {
+      const workspaces = [...Array(mgr.get_n_workspaces()).keys()].map(ws);
+      return [workspaces.includes(first), workspaces.includes(second), second.index()];
+    }, [false, true, 0]);
+    await check("still no window node keeps a window reference", () => extension._tree.getWindows().every((node) => node.window === null), true);
+
+    extension.enable();
+    await settle();
+    await check("the shifted workspace keeps its vertical split after enable", () => [rect("C"), rect("D")], rects);
+    await check("the workspace row also still stacks", column, [true, true, true, true]);
+    await check("windows removed while disabled are forgotten", () => removed.map((id) => Boolean(extension._tree.findNodeByWindowId(id))), [false, false]);
   },
 
   async workspaceTen() {
@@ -496,6 +900,62 @@ const scenarios = {
     await close("C");
     extension.enable();
     await check("windows closed meanwhile are forgotten", () => row("A"), "A 100");
+  },
+
+  async dynamicWorkspaceRemoval() {
+    const mgr = global.workspace_manager;
+    const ws = (i) => mgr.get_workspace_by_index(i);
+    const list = () => [...Array(mgr.get_n_workspaces()).keys()].map(ws);
+    new Gio.Settings({ schema_id: "org.gnome.mutter" })
+      .set_value("dynamic-workspaces", new GLib.Variant("b", true));
+    await settle();
+
+    await open("A");
+    await open("B");
+    win("B").change_workspace(ws(1));
+    await check("moving B to the last workspace adds another", () => [mgr.get_n_workspaces(), win("B").get_workspace().index()], [3, 1]);
+    const firstWs = ws(0);
+    await open("A2");
+    await goTo("A2");
+    await press("alt", "v");
+    const stacked = () => {
+      const a = win("A").get_frame_rect();
+      const b = win("A2").get_frame_rect();
+      return [a.x === b.x, a.width === b.width, a.y !== b.y, a.height === b.height];
+    };
+    await check("workspace 1 has a vertical split", stacked, [true, true, true, true]);
+
+    await open("C");
+    await open("D");
+    const ws1 = ws(1);
+    win("C").change_workspace(ws(2));
+    await settle();
+    win("D").change_workspace(ws(2));
+    await check("moving C and D creates the third workspace", () => [mgr.get_n_workspaces(), win("C").get_workspace().index(), win("D").get_workspace().index()], [4, 2, 2]);
+    const ws2 = ws(2);
+
+    ws2.activate(global.get_current_time());
+    await settle();
+    await goTo("C");
+    for (let i = 0; i < 4; i++) await press("alt", "p");
+    await check("workspace 3 is split 70/30", () => row("C", "D"), "C 70 | D 30");
+    const vertical = [rect("A"), rect("A2")];
+
+    await close("B");
+    await check("closing B removes its empty workspace", () => {
+      const workspaces = list();
+      return [mgr.get_n_workspaces(), workspaces.includes(ws1), ws2.index(), workspaces.indexOf(ws2), mgr.get_active_workspace() === ws2];
+    }, [3, false, 1, 1, true]);
+    await check("the remaining rows keep their sizes and order", () => row("C", "D"), "C 70 | D 30");
+    await check("and the other workspace keeps its vertical split", () => [rect("A"), rect("A2")], vertical);
+
+    await close("A");
+    await close("A2");
+    await check("closing A and A2 removes the first workspace", () => {
+      const workspaces = list();
+      return [mgr.get_n_workspaces(), workspaces.includes(firstWs), ws2.index(), workspaces.indexOf(ws2), mgr.get_active_workspace() === ws2];
+    }, [2, false, 0, 0, true]);
+    await check("the 70/30 row survives the first workspace removal", () => row("C", "D"), "C 70 | D 30");
   },
 };
 

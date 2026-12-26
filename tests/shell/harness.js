@@ -8,7 +8,7 @@ import { sleep } from "resource:///org/gnome/shell/ui/scripting.js";
 
 const GAP = 4;
 const CLIENT = GLib.filename_from_uri(import.meta.url.replace("harness.js", "client.py"))[0];
-const EVDEV = { alt: 56, shift: 42, super: 125, 1: 2, 2: 3, j: 36, l: 38, p: 25, u: 22, v: 47, space: 57, f: 33, q: 16 };
+const EVDEV = { alt: 56, shift: 42, super: 125, 1: 2, 2: 3, j: 36, l: 38, p: 25, u: 22, v: 47, space: 57, f: 33, q: 16, y: 21 };
 const { PRESSED: KEY_DOWN, RELEASED: KEY_UP } = Clutter.KeyState;
 const { PRESSED: BUTTON_DOWN, RELEASED: BUTTON_UP } = Clutter.ButtonState;
 const now = () => GLib.get_monotonic_time();

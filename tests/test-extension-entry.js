@@ -7,7 +7,13 @@ import {
   isPictureInPictureWindow,
   isWindowTileable,
   resolveMonitorForWindow,
+  resolveWorkspaceIndex,
 } from "../extension/src/tiler.js";
+import {
+  Tree as RealTree,
+  NODE_TYPES as REAL_NODE_TYPES,
+  LAYOUT_TYPES as REAL_LAYOUT_TYPES,
+} from "../extension/src/tree.js";
 
 const extensionSource = fs.readFileSync(new URL("../extension/extension.js", import.meta.url), "utf8")
   .replace(/^import[\s\S]*?;\s*/gm, "")
@@ -56,9 +62,10 @@ class FakeActor extends SignalSource {
 class FakeWindow extends SignalSource {
   constructor(options) {
     super();
-    const { id, title, above = false, sticky = false, monitor = 0, minimized = false, elsewhere = false, skipTaskbar = false, focusable = true } = options;
+    const { id, title, above = false, sticky = false, monitor = 0, minimized = false, elsewhere = false, skipTaskbar = false, focusable = true, workspace = null } = options;
     this.id = String(id);
     this.title = title;
+    this.workspace = workspace ?? { index: () => 0 };
     this.clientType = Object.hasOwn(options, "clientType") ? options.clientType : 0;
     this.above = above;
     this.onAllWorkspaces = sticky;
@@ -81,7 +88,7 @@ class FakeWindow extends SignalSource {
   get_role() { return null; }
   get_compositor_private() { return this.actor; }
   get_frame_rect() { return this.frameRect; }
-  get_workspace() { return { index: () => 0 }; }
+  get_workspace() { return this.workspace; }
   get_monitor() { return this.monitor; }
   is_alive() { return true; }
   is_override_redirect() { return false; }
@@ -100,6 +107,12 @@ class FakeTree {
 
   createNode(parent, type, id, layout) {
     const node = { parent, type, id, layout, children: [] };
+    node.contains = (target) => {
+      for (let current = target; current; current = current.parent) {
+        if (current === node) return true;
+      }
+      return false;
+    };
     parent.children.push(node);
     return node;
   }
@@ -162,7 +175,13 @@ class FakeInjectionManager {
   }
 }
 
-function makeHarness(windows = [], { sharing = false, primaryMonitor = 0, computeLayout = () => ({}) } = {}) {
+function makeHarness(windows = [], {
+  sharing = false,
+  primaryMonitor = 0,
+  computeLayout = () => ({}),
+  workspaceCount = 1,
+  realTree = false,
+} = {}) {
   const glib = new FakeGLib();
   const metaPrefs = { sharing };
   const actors = windows.map(({ window, mapped }) => {
@@ -171,12 +190,31 @@ function makeHarness(windows = [], { sharing = false, primaryMonitor = 0, comput
     return actor;
   });
   const workspaceManager = new SignalSource();
-  workspaceManager.get_active_workspace_index = () => 0;
-  workspaceManager.get_n_workspaces = () => 1;
-  workspaceManager.get_workspace_by_index = () => ({
-    index: () => 0,
-    get_work_area_for_monitor: () => ({ x: 0, y: 0, width: 1920, height: 1080 }),
-  });
+  const workspaceState = { workspaces: [], activeIndex: 0 };
+  const activateWorkspace = (workspace) => {
+    const index = workspaceState.workspaces.indexOf(workspace);
+    if (index < 0) return;
+    const changed = workspaceState.activeIndex !== index;
+    workspaceState.activeIndex = index;
+    if (changed) workspaceManager.emit("active-workspace-changed");
+  };
+  const createWorkspace = () => {
+    const workspace = {
+      activateCalls: [],
+      index() { return workspaceState.workspaces.indexOf(workspace); },
+      get_work_area_for_monitor: () => ({ x: 0, y: 0, width: 1920, height: 1080 }),
+      activate(timestamp) {
+        workspace.activateCalls.push(timestamp);
+        activateWorkspace(workspace);
+      },
+    };
+    return workspace;
+  };
+  for (let i = 0; i < workspaceCount; i++) workspaceState.workspaces.push(createWorkspace());
+  workspaceManager.get_active_workspace_index = () => workspaceState.activeIndex;
+  workspaceManager.get_active_workspace = () => workspaceState.workspaces[workspaceState.activeIndex] ?? null;
+  workspaceManager.get_n_workspaces = () => workspaceState.workspaces.length;
+  workspaceManager.get_workspace_by_index = (index) => workspaceState.workspaces[index] ?? null;
   const display = new SignalSource();
   display.get_workspace_manager = () => workspaceManager;
   display.get_tab_list = () => [];
@@ -236,14 +274,16 @@ function makeHarness(windows = [], { sharing = false, primaryMonitor = 0, comput
     Meta: meta,
     Shell: { ActionMode: { NORMAL: 1, OVERVIEW: 2 } },
     GLib: glib,
-    Tree: FakeTree,
-    NODE_TYPES: { CON: "con", WORKSPACE: "workspace", MONITOR: "monitor", WINDOW: "window" },
-    LAYOUT_TYPES: { HSPLIT: "hsplit", VSPLIT: "vsplit" },
+    Tree: realTree ? RealTree : FakeTree,
+    NODE_TYPES: realTree
+      ? REAL_NODE_TYPES
+      : { CON: "con", WORKSPACE: "workspace", MONITOR: "monitor", WINDOW: "window" },
+    LAYOUT_TYPES: realTree ? REAL_LAYOUT_TYPES : { HSPLIT: "hsplit", VSPLIT: "vsplit" },
     resizeTilingNode() {},
     findContainerToResize() { return null; },
     computeLayout,
     resolveMonitorForWindow,
-    resolveWorkspaceIndex() { return 0; },
+    resolveWorkspaceIndex,
     isPictureInPicturePinCandidate,
     isWindowTileable,
     isPictureInPictureWindow,
@@ -258,7 +298,7 @@ function makeHarness(windows = [], { sharing = false, primaryMonitor = 0, comput
   vm.runInNewContext(extensionSource, context);
   const extension = new context.GlazeWMExtension();
   extension.enable();
-  return { extension, actors, display, global: globalObject, glib, metaPrefs, meta, originalActivate };
+  return { extension, actors, display, global: globalObject, glib, metaPrefs, meta, originalActivate, workspaceManager, workspaceState, createWorkspace, activateWorkspace };
 }
 
 function makePip(id, title = "Picture in picture", flags = {}) {
@@ -602,7 +642,12 @@ function useTiledTree(extension, window) {
     contains: (node) => node === winNode,
   };
   winNode.parent = monNode;
-  const wsNode = { type: "workspace", id: "ws-0", children: [monNode] };
+  const wsNode = {
+    type: "workspace",
+    id: "ws-0",
+    workspace: extension._tree.root.children.find((node) => node.type === "workspace")?.workspace,
+    children: [monNode],
+  };
   extension._tree = {
     root: { type: "root", children: [wsNode] },
     findNode(fn) { return fn(wsNode) ? wsNode : null; },
@@ -792,4 +837,327 @@ test("disable restores the workspace activate method across repeated enable and 
   assert.notStrictEqual(meta.Workspace.prototype.activate, originalActivate);
   extension.disable();
   assert.strictEqual(meta.Workspace.prototype.activate, originalActivate);
+});
+
+function layoutHarness({ workspaceCount = 2 } = {}) {
+  const harness = makeHarness([], { workspaceCount, realTree: true });
+  const windows = [];
+  harness.display.get_tab_list = (tabList, ws) => {
+    if (tabList !== harness.meta.TabList.NORMAL) return [];
+    return ws ? windows.filter((window) => window.workspace === ws) : windows;
+  };
+  const open = (id, workspace) => {
+    const window = new FakeWindow({ id, title: id });
+    window.workspace = workspace;
+    window.actor = new FakeActor(window, true);
+    harness.actors.push(window.actor);
+    windows.push(window);
+    return window;
+  };
+  const closeWindow = (window) => {
+    const index = windows.indexOf(window);
+    if (index >= 0) windows.splice(index, 1);
+    const actorIndex = harness.actors.indexOf(window.actor);
+    if (actorIndex >= 0) harness.actors.splice(actorIndex, 1);
+  };
+  const rebuild = () => {
+    harness.extension._rebuildTree();
+    harness.glib.runAll();
+  };
+  const workspaceNode = (workspace) => harness.extension._tree.root.children.find(
+    (node) => node.type === REAL_NODE_TYPES.WORKSPACE && node.workspace === workspace
+  );
+  const windowNode = (window) => harness.extension._tree.findNodeByWindowId(String(window.get_id()));
+  return { ...harness, windows, open, closeWindow, rebuild, workspaceNode, windowNode };
+}
+
+test("removing workspaces keeps surviving workspace nodes and layout state", () => {
+  const h = layoutHarness({ workspaceCount: 3 });
+  const [w0, w1, w2] = h.workspaceState.workspaces;
+  const a = h.open("10", w0);
+  const b = h.open("11", w0);
+  const c = h.open("20", w2);
+  const d = h.open("21", w2);
+  h.rebuild();
+
+  const aNode = h.windowNode(a);
+  const bNode = h.windowNode(b);
+  const cNode = h.windowNode(c);
+  const dNode = h.windowNode(d);
+  const w0Node = h.workspaceNode(w0);
+  const w1Node = h.workspaceNode(w1);
+  const w2Node = h.workspaceNode(w2);
+  assert.ok(aNode && bNode && cNode && dNode);
+  assert.ok(w0Node && w1Node && w2Node);
+
+  aNode.percent = 0.7;
+  bNode.percent = 0.3;
+  aNode.tiled = true;
+  bNode.tiled = true;
+  cNode.percent = 0.6;
+  dNode.percent = 0.4;
+  cNode.tiled = true;
+  dNode.tiled = true;
+  cNode.parent.layout = REAL_LAYOUT_TYPES.VSPLIT;
+
+  h.workspaceState.workspaces.splice(1, 1);
+  h.workspaceManager.emit("notify::n-workspaces");
+  h.glib.runAll();
+
+  assert.strictEqual(h.workspaceNode(w1), undefined);
+  assert.strictEqual(h.workspaceNode(w0), w0Node);
+  assert.strictEqual(h.workspaceNode(w2), w2Node);
+  assert.strictEqual(h.windowNode(a), aNode);
+  assert.strictEqual(h.windowNode(b), bNode);
+  assert.strictEqual(h.windowNode(c), cNode);
+  assert.strictEqual(h.windowNode(d), dNode);
+  assert.deepStrictEqual(
+    [aNode.percent, bNode.percent, aNode.tiled, bNode.tiled, aNode.parent.children],
+    [0.7, 0.3, true, true, [aNode, bNode]]
+  );
+  assert.deepStrictEqual(
+    [cNode.percent, dNode.percent, cNode.tiled, dNode.tiled, cNode.parent.layout, cNode.parent.children],
+    [0.6, 0.4, true, true, REAL_LAYOUT_TYPES.VSPLIT, [cNode, dNode]]
+  );
+
+  h.closeWindow(a);
+  h.closeWindow(b);
+  h.workspaceState.workspaces.splice(0, 1);
+  h.workspaceState.activeIndex = 0;
+  h.workspaceManager.emit("active-workspace-changed");
+  h.workspaceManager.emit("notify::n-workspaces");
+  h.glib.runAll();
+
+  assert.strictEqual(h.workspaceNode(w0), undefined);
+  assert.strictEqual(h.workspaceNode(w2), w2Node);
+  assert.strictEqual(h.windowNode(a), null);
+  assert.strictEqual(h.windowNode(b), null);
+  assert.strictEqual(h.windowNode(c), cNode);
+  assert.deepStrictEqual(
+    [cNode.percent, dNode.percent, cNode.tiled, dNode.tiled, cNode.parent.layout],
+    [0.6, 0.4, true, true, REAL_LAYOUT_TYPES.VSPLIT]
+  );
+
+  const w3 = h.createWorkspace();
+  h.workspaceState.workspaces.push(w3);
+  const e = h.open("30", w3);
+  h.rebuild();
+  const w3Node = h.workspaceNode(w3);
+  assert.ok(w3Node);
+  assert.strictEqual(h.windowNode(e).parent.parent, w3Node);
+  assert.strictEqual(h.workspaceNode(w2), w2Node);
+});
+
+test("reordering workspaces keeps layouts without an active workspace change", () => {
+  const h = layoutHarness({ workspaceCount: 3 });
+  const [w0, w1, w2] = h.workspaceState.workspaces;
+  const a1 = h.open("30", w0);
+  const a2 = h.open("31", w0);
+  const b1 = h.open("40", w1);
+  const b2 = h.open("41", w1);
+  h.rebuild();
+
+  const a1Node = h.windowNode(a1);
+  const a2Node = h.windowNode(a2);
+  const b1Node = h.windowNode(b1);
+  const b2Node = h.windowNode(b2);
+  const w0Node = h.workspaceNode(w0);
+  const w1Node = h.workspaceNode(w1);
+  assert.ok(a1Node && a2Node && b1Node && b2Node);
+  assert.ok(w0Node && w1Node);
+  a1Node.percent = 0.7;
+  a2Node.percent = 0.3;
+  a1Node.tiled = true;
+  a2Node.tiled = true;
+  b1Node.percent = 0.6;
+  b2Node.percent = 0.4;
+  b1Node.tiled = true;
+  b2Node.tiled = true;
+  b1Node.parent.layout = REAL_LAYOUT_TYPES.VSPLIT;
+
+  h.workspaceState.workspaces.splice(0, 3, w0, w2, w1);
+  assert.strictEqual(h.workspaceState.workspaces[h.workspaceState.activeIndex], w0);
+  h.workspaceManager.emit("workspaces-reordered");
+  h.glib.runAll();
+  h.rebuild();
+
+  assert.strictEqual(h.workspaceState.workspaces.indexOf(w1), 2);
+  assert.strictEqual(h.workspaceNode(w0), w0Node);
+  assert.strictEqual(h.workspaceNode(w1), w1Node);
+  assert.strictEqual(h.windowNode(a1), a1Node);
+  assert.strictEqual(h.windowNode(b1), b1Node);
+  assert.deepStrictEqual([a1Node.percent, a2Node.percent, a1Node.tiled], [0.7, 0.3, true]);
+  assert.deepStrictEqual(
+    [b1Node.percent, b2Node.percent, b1Node.tiled, b2Node.tiled, b1Node.parent.layout, b1Node.parent.children],
+    [0.6, 0.4, true, true, REAL_LAYOUT_TYPES.VSPLIT, [b1Node, b2Node]]
+  );
+});
+
+test("toggle-recent-workspace follows workspace objects across removal shifts", () => {
+  const h = layoutHarness({ workspaceCount: 4 });
+  const [w0, w1, w2, w3] = h.workspaceState.workspaces;
+  const recent = () => h.extension._createKeybindingHandlers()["toggle-recent-workspace"]();
+
+  w1.activate(10);
+  w2.activate(11);
+  assert.strictEqual(h.workspaceState.workspaces[h.workspaceState.activeIndex], w2);
+  recent();
+  assert.strictEqual(h.workspaceState.workspaces[h.workspaceState.activeIndex], w1);
+  recent();
+  assert.strictEqual(h.workspaceState.workspaces[h.workspaceState.activeIndex], w2);
+
+  h.workspaceState.workspaces.splice(0, 1);
+  h.workspaceState.activeIndex = h.workspaceState.workspaces.indexOf(w2);
+  h.workspaceManager.emit("active-workspace-changed");
+  h.workspaceManager.emit("notify::n-workspaces");
+  h.glib.runAll();
+
+  recent();
+  assert.strictEqual(h.workspaceState.workspaces[h.workspaceState.activeIndex], w1);
+
+  w3.activate(12);
+  assert.strictEqual(h.workspaceState.workspaces[h.workspaceState.activeIndex], w3);
+  recent();
+  assert.strictEqual(h.workspaceState.workspaces[h.workspaceState.activeIndex], w1);
+});
+
+test("toggle-recent-workspace does nothing when the recent or active workspace is gone", () => {
+  const h = layoutHarness({ workspaceCount: 4 });
+  const [w0, w1, w2, w3] = h.workspaceState.workspaces;
+  const recent = () => h.extension._createKeybindingHandlers()["toggle-recent-workspace"]();
+
+  w2.activate(0);
+  w1.activate(1);
+  h.workspaceState.workspaces.splice(2, 1);
+  h.workspaceState.activeIndex = h.workspaceState.workspaces.indexOf(w1);
+  h.workspaceManager.emit("active-workspace-changed");
+  h.workspaceManager.emit("notify::n-workspaces");
+  h.glib.runAll();
+
+  recent();
+  assert.strictEqual(h.workspaceState.workspaces[h.workspaceState.activeIndex], w1);
+
+  const h2 = layoutHarness({ workspaceCount: 3 });
+  const [x0, x1, x2] = h2.workspaceState.workspaces;
+  const recent2 = () => h2.extension._createKeybindingHandlers()["toggle-recent-workspace"]();
+  x1.activate(0);
+  x2.activate(1);
+  h2.workspaceState.workspaces.splice(2, 1);
+  h2.workspaceState.activeIndex = h2.workspaceState.workspaces.indexOf(x1);
+  h2.workspaceManager.emit("active-workspace-changed");
+  h2.workspaceManager.emit("notify::n-workspaces");
+  const x3 = h2.createWorkspace();
+  h2.workspaceState.workspaces.push(x3);
+  h2.workspaceManager.emit("notify::n-workspaces");
+  h2.glib.runAll();
+
+  recent2();
+  assert.strictEqual(h2.workspaceState.workspaces[h2.workspaceState.activeIndex], x1);
+});
+
+test("toggle-recent-workspace clears the recent workspace when only the count drops", () => {
+  const h = layoutHarness({ workspaceCount: 4 });
+  const [w0, , , w3] = h.workspaceState.workspaces;
+  const recent = () => h.extension._createKeybindingHandlers()["toggle-recent-workspace"]();
+  w3.activate(0);
+  w0.activate(1);
+  assert.strictEqual(h.extension._previousWorkspace, w3);
+
+  h.workspaceState.workspaces.splice(2);
+  h.workspaceManager.emit("notify::n-workspaces");
+  h.glib.runAll();
+
+  assert.strictEqual(h.extension._previousWorkspace, null);
+  w3.activateCalls.length = 0;
+  recent();
+  assert.deepStrictEqual(w3.activateCalls, []);
+  assert.strictEqual(h.workspaceState.activeIndex, 0);
+});
+
+test("disable/enable keeps layout when a workspace is removed while disabled and drops window refs", () => {
+  const h = layoutHarness({ workspaceCount: 2 });
+  const [w0, w1] = h.workspaceState.workspaces;
+  const a = h.open("50", w0);
+  const b = h.open("51", w0);
+  const c = h.open("60", w1);
+  const d = h.open("61", w1);
+  h.rebuild();
+
+  const aNode = h.windowNode(a);
+  const bNode = h.windowNode(b);
+  const cNode = h.windowNode(c);
+  const dNode = h.windowNode(d);
+  const w0Node = h.workspaceNode(w0);
+  const w1Node = h.workspaceNode(w1);
+  assert.ok(aNode && bNode && cNode && dNode && w0Node && w1Node);
+  aNode.tiled = true;
+  bNode.tiled = true;
+  cNode.percent = 0.6;
+  dNode.percent = 0.4;
+  cNode.tiled = true;
+  dNode.tiled = true;
+  cNode.parent.layout = REAL_LAYOUT_TYPES.VSPLIT;
+  w1.activate(0);
+
+  h.extension.disable();
+  assert.strictEqual(h.extension._tree.getWindows().every((node) => node.window === null), true);
+  assert.strictEqual(h.extension._lastFocusedNode, null);
+
+  h.closeWindow(a);
+  h.closeWindow(b);
+  h.workspaceState.workspaces.splice(0, 1);
+  h.workspaceState.activeIndex = 0;
+  h.extension.enable();
+  h.glib.runAll();
+
+  assert.strictEqual(h.workspaceNode(w0), undefined);
+  assert.strictEqual(h.workspaceNode(w1), w1Node);
+  assert.strictEqual(h.windowNode(a), null);
+  assert.strictEqual(h.windowNode(b), null);
+  assert.strictEqual(h.windowNode(c), cNode);
+  assert.strictEqual(h.windowNode(d), dNode);
+  assert.strictEqual(cNode.window, c);
+  assert.strictEqual(dNode.window, d);
+  assert.deepStrictEqual(
+    [cNode.percent, dNode.percent, cNode.tiled, dNode.tiled, cNode.parent.layout, cNode.parent.children],
+    [0.6, 0.4, true, true, REAL_LAYOUT_TYPES.VSPLIT, [cNode, dNode]]
+  );
+  assert.strictEqual(h.extension._tree.getWindows().length, 2);
+});
+
+test("removing a workspace after a window moved away keeps that window's tile state", () => {
+  const h = layoutHarness({ workspaceCount: 2 });
+  const [w0, w1] = h.workspaceState.workspaces;
+  const a = h.open("70", w0);
+  const b = h.open("71", w0);
+  const c = h.open("72", w1);
+  h.rebuild();
+
+  const aNode = h.windowNode(a);
+  const bNode = h.windowNode(b);
+  const cNode = h.windowNode(c);
+  assert.ok(aNode && bNode && cNode);
+  aNode.percent = 0.7;
+  bNode.percent = 0.3;
+  aNode.tiled = true;
+  bNode.tiled = true;
+  cNode.tiled = true;
+
+  a.workspace = w1;
+  h.closeWindow(b);
+  h.workspaceState.workspaces.splice(0, 1);
+  h.workspaceState.activeIndex = 0;
+  h.workspaceManager.emit("active-workspace-changed");
+  h.workspaceManager.emit("notify::n-workspaces");
+  h.glib.runAll();
+
+  const movedA = h.windowNode(a);
+  assert.ok(movedA);
+  assert.strictEqual(h.windowNode(b), null);
+  assert.strictEqual(h.workspaceNode(w0), undefined);
+  assert.strictEqual(movedA.tiled, true);
+  assert.strictEqual(movedA.parent.parent, h.workspaceNode(w1));
+  assert.strictEqual(h.extension._tree.getWindows().filter((node) => node.id === String(a.get_id())).length, 1);
+  assert.strictEqual(h.windowNode(c), cNode);
+  assert.deepStrictEqual([cNode.percent, movedA.percent], [0.5, 0.5]);
 });

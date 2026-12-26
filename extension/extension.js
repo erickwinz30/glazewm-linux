@@ -33,6 +33,8 @@ import {
 } from "./src/opacity.js";
 import { KeybindingManager } from "./src/keybindings.js";
 
+const SHARED_WORKSPACE = "shared-monitors";
+
 export default class GlazeWMExtension extends Extension {
   // Kept across disable(): GNOME reloads us whenever an extension loaded before us stops
   _tree = new Tree();
@@ -46,8 +48,8 @@ export default class GlazeWMExtension extends Extension {
     this._pipWindows = new Map();
     this._tileIdleId = 0;
     this._lastFocusedNode = null;
-    this._previousWorkspaceIndex = 0;
-    this._activeWorkspaceIndex = 0;
+    this._activeWorkspace = null;
+    this._previousWorkspace = null;
     this._ensureWorkspaces();
 
     // Initialize Keybindings
@@ -96,19 +98,25 @@ export default class GlazeWMExtension extends Extension {
     });
     const wsManager = display.get_workspace_manager();
     if (wsManager) {
-      this._activeWorkspaceIndex = wsManager.get_active_workspace_index();
-      this._previousWorkspaceIndex = this._activeWorkspaceIndex;
+      this._activeWorkspace = wsManager.get_active_workspace();
+      this._previousWorkspace = this._activeWorkspace;
 
-      this._connectSignal(wsManager, "active-workspace-changed", () => {
-        const current = wsManager.get_active_workspace_index();
-        if (current !== this._activeWorkspaceIndex) {
-          this._previousWorkspaceIndex = this._activeWorkspaceIndex;
-          this._activeWorkspaceIndex = current;
+      const onWorkspacesChanged = () => {
+        const current = wsManager.get_active_workspace();
+        if (current !== this._activeWorkspace) {
+          this._previousWorkspace = this._activeWorkspace;
+          this._activeWorkspace = current;
+        }
+        if (!this._getLiveWorkspaces(wsManager).includes(this._previousWorkspace)) {
+          this._previousWorkspace = null;
         }
         this._rebuildTree();
         this._queueTileAll();
         this._updateOpacity();
-      });
+      };
+      this._connectSignal(wsManager, "active-workspace-changed", onWorkspacesChanged);
+      // Lowering the count emits no workspace-removed; the list is already updated here
+      this._connectSignal(wsManager, "notify::n-workspaces", onWorkspacesChanged);
     }
 
     if (Main.overview) {
@@ -209,6 +217,8 @@ export default class GlazeWMExtension extends Extension {
     // Clean up state. The layout stays for the next enable(), without holding on to windows
     for (const node of this._tree.getWindows()) node.window = null;
     this._lastFocusedNode = null;
+    this._activeWorkspace = null;
+    this._previousWorkspace = null;
     this._settings = null;
   }
 
@@ -250,24 +260,16 @@ export default class GlazeWMExtension extends Extension {
     return isWindowTileable(metaWindow, this._isSharedWindow(metaWindow));
   }
 
+  _getLiveWorkspaces(wsManager = global.display.get_workspace_manager()) {
+    return Array.from({ length: wsManager.get_n_workspaces() }, (_, i) => wsManager.get_workspace_by_index(i));
+  }
+
   _ensureWorkspaces() {
     if (!this._tree) return;
-    const numWorkspaces = global.display.get_workspace_manager().get_n_workspaces();
     const monitorIndices = this._getMonitorIndices();
 
-    for (let i = 0; i < numWorkspaces; i++) {
-      const wsId = `ws-${i}`;
-      let wsNode = this._tree.findNode(
-        (n) => n.type === NODE_TYPES.WORKSPACE && n.id === wsId
-      );
-      if (!wsNode) {
-        wsNode = this._tree.createNode(
-          this._tree.root,
-          NODE_TYPES.WORKSPACE,
-          wsId,
-          LAYOUT_TYPES.HSPLIT
-        );
-      }
+    for (const workspace of this._getLiveWorkspaces()) {
+      const wsNode = this._getWorkspaceNode(workspace);
       for (const m of monitorIndices) {
         const monId = `mon-${m}`;
         let monNode = wsNode.children.find(
@@ -285,17 +287,32 @@ export default class GlazeWMExtension extends Extension {
     }
   }
 
-  _getWorkspaceNode(workspaceIndex) {
-    this._ensureWorkspaces();
-    const wsId = `ws-${workspaceIndex}`;
-    return this._tree.findNode(
-      (n) => n.type === NODE_TYPES.WORKSPACE && n.id === wsId
-    );
+  _pruneWorkspaceNodes() {
+    const live = new Set(this._getLiveWorkspaces());
+    for (const node of [...this._tree.root.children]) {
+      if (node.type !== NODE_TYPES.WORKSPACE || node.workspace === SHARED_WORKSPACE) continue;
+      if (!live.has(node.workspace)) this._tree.removeNode(node);
+    }
   }
 
-  _getMonitorNode(workspaceIndex, monitorIndex) {
-    const wsNode = this._getWorkspaceNode(this._isSharedMonitor(monitorIndex) ? 0 : workspaceIndex);
-    if (!wsNode) return null;
+  _getWorkspaceNode(workspace) {
+    let wsNode = this._tree.findNode(
+      (n) => n.type === NODE_TYPES.WORKSPACE && n.workspace === workspace
+    );
+    if (!wsNode) {
+      wsNode = this._tree.createNode(
+        this._tree.root, NODE_TYPES.WORKSPACE,
+        workspace === SHARED_WORKSPACE ? SHARED_WORKSPACE : "workspace", LAYOUT_TYPES.HSPLIT
+      );
+      wsNode.workspace = workspace;
+    }
+    return wsNode;
+  }
+
+  _getMonitorNode(workspace, monitorIndex) {
+    const wsNode = this._getWorkspaceNode(
+      this._isSharedMonitor(monitorIndex) ? SHARED_WORKSPACE : workspace
+    );
     const monId = `mon-${monitorIndex}`;
     let monNode = wsNode.children.find(
       (c) => c.type === NODE_TYPES.MONITOR && c.id === monId
@@ -523,9 +540,8 @@ export default class GlazeWMExtension extends Extension {
     const winId = String(metaWindow.get_id());
     if (this._floatingWindowIds.has(winId)) return;
 
-    const wsIndex = resolveWorkspaceIndex(metaWindow, global.display);
     const monIndex = resolveMonitorForWindow(metaWindow, global.display);
-    const monNode = this._getMonitorNode(wsIndex, monIndex);
+    const monNode = this._getMonitorNode(metaWindow.get_workspace(), monIndex);
     if (!monNode) return;
 
     let winNode = this._tree.findNodeByWindowId(winId);
@@ -589,6 +605,8 @@ export default class GlazeWMExtension extends Extension {
       this._ensureWindowTracked(mw);
       this._syncWindowToTree(mw);
     }
+
+    this._pruneWorkspaceNodes();
   }
   _getWorkArea(wsIndex, monitorIndex) {
     const display = global.display;
@@ -632,13 +650,14 @@ export default class GlazeWMExtension extends Extension {
 
     const gapSize = this._getGapSize();
     const monitorIndices = this._getMonitorIndices();
-    const wsManager = global.display?.get_workspace_manager();
-    const activeWsIndex = wsManager ? wsManager.get_active_workspace_index() : wsIndex;
+    const wsManager = global.display.get_workspace_manager();
+    const activeWsIndex = wsManager.get_active_workspace_index();
+    const workspace = wsManager.get_workspace_by_index(wsIndex);
 
     for (const m of monitorIndices) {
       const shared = this._isSharedMonitor(m);
       if (shared && wsIndex !== activeWsIndex) continue;
-      const monNode = this._getMonitorNode(wsIndex, m);
+      const monNode = this._getMonitorNode(workspace, m);
       if (!monNode || monNode.children.length === 0) continue;
 
       const workArea = this._getWorkArea(wsIndex, m);
@@ -764,7 +783,7 @@ export default class GlazeWMExtension extends Extension {
       "toggle-minimize": () => this._toggleMinimizeFocused(),
       "close-window": () => this._closeFocused(),
 
-      "toggle-recent-workspace": () => this._switchToWorkspace(this._previousWorkspaceIndex),
+      "toggle-recent-workspace": () => this._previousWorkspace?.activate(global.get_current_time()),
 
       ...Array.from({ length: 9 }).reduce((acc, _, idx) => {
         acc[`switch-workspace-${idx + 1}`] = () => this._switchToWorkspace(idx);
